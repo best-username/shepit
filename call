@@ -1,0 +1,85 @@
+#!/bin/bash
+# call [name]   record a call with Shepit.app; Ctrl+C stops it and shows the processing
+# call --test   5-second check of the permissions and of both channels
+set -euo pipefail
+CALLS="${CALLS_DIR:-$(defaults read local.callrecorder callsDir 2>/dev/null || echo "$HOME/Calls")}"
+CUR="$CALLS/.current"
+req="$$-$RANDOM"
+# Messages in the language of Shepit's UI: the first of uk/en among the app's own, else the system's,
+# preferred languages (what macOS picks for the app), else English.
+UK="$({ defaults read local.callrecorder AppleLanguages 2>/dev/null || defaults read -g AppleLanguages 2>/dev/null; } \
+  | tr -d ' "(),' | grep -m1 -E '^(uk|en)' | grep '^uk' || true)"
+t() { if [ -n "$UK" ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
+
+if [ "${1:-}" = "--test" ]; then
+  url="callrec://test?req=$req"
+else
+  url="callrec://start?req=$req"
+  if [ -n "${1:-}" ]; then url="$url&name=$(jq -rn --arg s "$1" '$s|@uri')"; fi
+fi
+dir="" recording=1 stop_sent=0 partial="" last=""
+on_int() {
+  if [ "$recording" = 1 ] && [ "$stop_sent" = 0 ]; then
+    stop_sent=1
+    open -g "callrec://stop"
+  else
+    printf '\n%s %s\n' "$(t 'вихід з call; тека:' 'leaving call; folder:')" "$dir"
+    exit 130
+  fi
+}
+# Set before the start URL goes out, so Ctrl+C while the app is still launching stops the
+# recording it is about to start. Ctrl+C also kills the running `sleep`: hence `|| true`.
+trap on_int INT
+
+mkdir -p "$CALLS"
+open -g "$url" || { t "Shepit не встановлено — запусти ./install.sh у теці репозиторію" "Shepit is not installed: run ./install.sh in the repository folder" >&2; exit 1; }
+
+# The app answers by writing "<folder>\n<req>" to .current.
+for _ in $(seq 50); do
+  if [ -f "$CUR" ] && [ "$(sed -n 2p "$CUR")" = "$req" ]; then dir="$(sed -n 1p "$CUR")"; break; fi
+  sleep 0.2 || true
+done
+if [ -z "$dir" ]; then
+  # Usually the app sits on a macOS permission prompt; once allowed, it would start a recording
+  # nobody is watching. The stop waits in its queue and ends that recording at once.
+  open -g "callrec://stop" || true
+  t "Shepit не відповів за 10 с — якщо macOS питає дозвіл, дозволь і запусти call ще раз" "Shepit did not answer in 10 s: if macOS asks for a permission, allow it and run call again" >&2
+  exit 1
+fi
+
+exec 3<"$dir/log.txt"   # an open descriptor keeps working after the folder is renamed
+
+# Prints the log lines that arrived since the last call; returns 1 on a final line.
+drain() {
+  local line msg
+  while IFS= read -r line <&3; do
+    line="$partial$line"
+    partial=""
+    msg="${line#\[*\] }"
+    printf '\r\033[K%s\n' "$line"
+    case "$msg" in
+      stopped*) recording=0 ;;
+      "ignored: already recording (req=$req)"*) t "запис уже йде — підключаюсь" "already recording: attaching to it" ;;
+      done:*|error:*|test:*) last="$msg"; return 1 ;;
+    esac
+  done
+  partial="$partial$line"
+  return 0
+}
+
+while drain; do
+  if [ "$recording" = 1 ] && [ -f "$dir/status" ]; then
+    printf '\r\033[K%s' "$(cat "$dir/status" 2>/dev/null)"
+  fi
+  sleep 1 || true
+done
+trap - INT
+
+case "$last" in
+  done:*)
+    echo
+    d="${last#done: }"
+    if [ -f "$d/summary.md" ]; then cat "$d/summary.md"; else cat "$d/transcript.txt"; fi ;;
+  "test: PASS"*) ;;
+  *) exit 1 ;;
+esac

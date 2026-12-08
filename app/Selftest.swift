@@ -1,0 +1,229 @@
+import AppKit
+import AVFoundation
+
+/// `Shepit --selftest`: checks the helpers, the UI timer and the restart path without touching audio.
+func runSelftest() {
+    precondition(sanitizeName("SLA sync") == "sla-sync")
+    precondition(sanitizeName("../../etc") == "etc")
+    precondition(sanitizeName("a/b") == "a-b")
+    precondition(sanitizeName("say \"hi\"; rm") == "say-hi-rm")
+    precondition(sanitizeName("Дзвінок з Тарасом") == "дзвінок-з-тарасом")
+    precondition(sanitizeName("///") == nil)
+    precondition(sanitizeName(String(repeating: "x", count: 100))?.count == 40)
+
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("callrec-selftest-\(getpid())")
+    defer { try? FileManager.default.removeItem(at: base) }
+    let now = Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 15, hour: 14, minute: 32))!
+    precondition(try! makeCallFolder(in: base, now: now, name: nil).lastPathComponent == "2026-10-15-1432")
+    precondition(try! makeCallFolder(in: base, now: now, name: nil).lastPathComponent == "2026-10-15-1432-2")
+    precondition(try! makeCallFolder(in: base, now: now, name: "sla").lastPathComponent == "2026-10-15-1432-sla")
+
+    precondition(bar(0) == "·")
+    precondition(bar(1) == "█")
+    precondition(bar(0.000_01) == "▁")
+
+    // A call heard for a minute, then only a ping every 3 min: stops about 15 min later.
+    var call = QuietCall()
+    var stoppedAt: Int?
+    for t in 0..<3000 where stoppedAt == nil {
+        let peak: Float = t < 60 || t % 180 == 0 ? 0.5 : 0
+        if call.feed(peak, at: Double(t)) { stoppedAt = t }
+    }
+    precondition((900...1000).contains(stoppedAt ?? -1), "quiet call stopped at \(stoppedAt ?? -1) s")
+    // A lecture on the mic alone (only pings on the call channel) never stops this way.
+    var lecture = QuietCall()
+    for t in 0..<4 * 3600 { precondition(!lecture.feed(t % 300 == 0 ? 0.5 : 0, at: Double(t)), "lecture stopped at \(t) s") }
+    // A call with the others silent for 5 min straight keeps recording.
+    var pause = QuietCall()
+    for t in 0..<1800 {
+        let talking = t < 600 || t >= 900
+        precondition(!pause.feed(talking ? 0.5 : 0, at: Double(t)), "5-min pause stopped at \(t) s")
+    }
+
+    precondition(call.lastLoud == Double(stoppedAt! / 180 * 180), "lastLoud \(call.lastLoud)")
+
+    // Gaps: 48 kHz buffers of 480 frames; one dropout of 0.25 s comes back as silence, jitter does not.
+    var gaps = GapFill()
+    precondition(gaps.silence(before: 1000, frames: 480, rate: 48000) == 0)       // first buffer
+    precondition(gaps.silence(before: 1480, frames: 480, rate: 48000) == 0)       // continuous
+    precondition(gaps.silence(before: 1960 + 100, frames: 480, rate: 48000) == 0) // 2 ms: jitter
+    precondition(gaps.silence(before: 2540 + 12000, frames: 480, rate: 48000) == 12000)
+    precondition(gaps.silence(before: 0, frames: 480, rate: 48000) == 0)          // clock went back
+    precondition(gaps.gaps == 1 && gaps.report("system", rate: 48000) == "system: 1 gaps filled, 250 ms")
+    // writeSilence writes exactly that many frames.
+    let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+    let silenceURL = base.appendingPathComponent("silence.caf")
+    try! FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+    let silenceFile = try! makeWriter(silenceURL, format: format)
+    writeSilence(silenceFile, format: format, frames: 100_000)
+    silenceFile.close()
+    precondition(try! AVAudioFile(forReading: silenceURL).length == 100_000)
+
+    // Call app on the mic: start after 5 s; a 3-s mic check does not start anything.
+    var watch = CallWatch()
+    func run(_ w: inout CallWatch, _ seconds: Int, mic: Bool, loud: Bool = false, recording: Bool) -> [CallWatch.Action] {
+        (0..<seconds).map { _ in w.feed(callAppOnMic: mic, callLoud: loud, recording: recording) }
+    }
+    precondition(!run(&watch, 3, mic: true, recording: false).contains(.start))
+    precondition(run(&watch, 1, mic: false, recording: false) == [.none])
+    precondition(run(&watch, 5, mic: true, recording: false).last == .start)
+    watch.started()
+    // In the call: muted (mic released) while the others talk never stops it.
+    precondition(!run(&watch, 600, mic: true, loud: true, recording: true).contains(.stop))
+    precondition(!run(&watch, 600, mic: false, loud: true, recording: true).contains(.stop))
+    // Mic released but the others still heard: armed, no countdown yet.
+    precondition(watch.micReleased && watch.stopsIn == nil)
+    // Call over: mic released and the call channel silent for 30 s → stop, counting down.
+    _ = run(&watch, 10, mic: false, recording: true)
+    precondition(watch.stopsIn == 20)
+    _ = run(&watch, 1, mic: true, recording: true)
+    precondition(!watch.micReleased && watch.stopsIn == nil)
+    precondition(run(&watch, 30, mic: false, recording: true).firstIndex(of: .stop) == 29)
+    watch.stopped()
+    // A manual stop mid-call: no restart until the app lets the mic go and takes it again.
+    var manual = CallWatch()
+    _ = run(&manual, 5, mic: true, recording: false)
+    manual.started()
+    _ = run(&manual, 60, mic: true, loud: true, recording: true)
+    manual.stopped()
+    precondition(!run(&manual, 60, mic: true, recording: false).contains(.start))
+    precondition(run(&manual, 1, mic: false, recording: false) == [.none])
+    precondition(run(&manual, 5, mic: true, recording: false).last == .start)
+    // A recording started by hand with no call app (lecture): mic-release never stops it.
+    var lectureWatch = CallWatch()
+    lectureWatch.started()
+    precondition(!run(&lectureWatch, 3600, mic: false, recording: true).contains(.stop))
+
+    // Digital zero on a channel after 30 s means a missing permission, not a quiet room.
+    precondition(silentChannels(mic: 0.01, call: 0.2).isEmpty)
+    precondition(silentChannels(mic: 0, call: 0) == [String(localized: "the mic"), String(localized: "the call audio")])
+    precondition(silentChannels(mic: 0.01, call: 0) == [String(localized: "the call audio")])
+
+    // Settings → pipeline environment: defaults when unset; the Keychain is read only for the API.
+    let suite = "callrec-selftest-\(getpid())"
+    let settings = UserDefaults(suiteName: suite)!
+    defer { settings.removePersistentDomain(forName: suite) }
+    var keyReads = 0
+    let key = { () -> String? in keyReads += 1; return "sk-test" }
+    var env = Settings.pipelineEnvironment([:], settings, apiKey: key)
+    precondition(env["CALLS_DIR"] == Paths.home.appendingPathComponent("Calls").path && env["CALLREC_LANG"] == Settings.defaultLanguage())
+    precondition(env["CALLREC_SUMMARY"] == Settings.defaultSummary() && env["CALLREC_API_KEY"] == nil && keyReads == 0)
+    // The Codex CLI inside ChatGPT.app, in its newest layout; a folder named codex does not count.
+    let apps = base.appendingPathComponent("Applications")
+    let res = apps.appendingPathComponent("ChatGPT.app/Contents/Resources")
+    let cli = res.appendingPathComponent("codex-cli/CodexCLI.app/Contents/MacOS/codex")
+    try! FileManager.default.createDirectory(at: res.appendingPathComponent("a/codex"), withIntermediateDirectories: true)
+    try! FileManager.default.createDirectory(at: cli.deletingLastPathComponent(), withIntermediateDirectories: true)
+    precondition(Settings.findCodex(in: [apps.path]) == nil)
+    FileManager.default.createFile(atPath: cli.path, contents: Data(), attributes: [.posixPermissions: 0o755])
+    // /var is a link to /private/var, and the enumerator reports the resolved path
+    precondition(Settings.findCodex(in: [apps.path]).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() }
+        == cli.resolvingSymlinksInPath())
+
+    // A failed update names the files changed by hand, else git's error, not its closing "Aborting".
+    precondition(Updater.failure("local changes: install.sh build.sh \n").contains("install.sh build.sh"))
+    precondition(Updater.failure("error: Your local changes would be overwritten:\n\tx\nAborting\n")
+        == "error: Your local changes would be overwritten:")
+    precondition(Updater.failure("something\nlast words\n") == "last words")
+    // An update is notified once per version on origin, not on every daily check.
+    precondition(Updater.isNew(behind: 2, upstream: "abc", notified: nil))
+    precondition(!Updater.isNew(behind: 2, upstream: "abc", notified: "abc"))
+    precondition(Updater.isNew(behind: 3, upstream: "def", notified: "abc"))
+    precondition(!Updater.isNew(behind: 0, upstream: "abc", notified: nil))
+    precondition(!Updater.isNew(behind: 2, upstream: "", notified: nil))
+
+    // The call language follows the system's first language when Whisper is offered it, else auto.
+    precondition(Settings.defaultLanguage(["pl-PL", "en-US"]) == "pl" && Settings.defaultLanguage(["en"]) == "en")
+    precondition(Settings.defaultLanguage(["ja-JP", "uk-UA"]) == "auto" && Settings.defaultLanguage([]) == "auto")
+
+    // Unset, the summary goes to what is installed: Claude Code, else Codex, else nobody.
+    precondition(Settings.defaultSummary { _ in "/x" } == "claude")
+    precondition(Settings.defaultSummary { $0 == "codex" ? "/x" : nil } == "codex")
+    precondition(Settings.defaultSummary { _ in nil } == "none")
+    settings.set("/tmp/x", forKey: "callsDir"); settings.set("auto", forKey: "language")
+    settings.set("api", forKey: "summary"); settings.set("llama3", forKey: "apiModel")
+    env = Settings.pipelineEnvironment([:], settings, apiKey: key)
+    precondition(env["CALLS_DIR"] == "/tmp/x" && env["CALLREC_LANG"] == "auto" && env["CALLREC_API_KEY"] == "sk-test")
+    precondition(env["CALLREC_API_URL"] == Settings.defaultAPIURL && env["CALLREC_API_MODEL"] == "llama3")
+    settings.set("codex", forKey: "summary")
+    precondition(Settings.pipelineEnvironment([:], settings, apiKey: key)["CALLREC_CODEX_MODEL"] == nil)
+    settings.set("gpt-5", forKey: "codexModel")
+    env = Settings.pipelineEnvironment([:], settings, apiKey: key)
+    precondition(env["CALLREC_SUMMARY"] == "codex" && env["CALLREC_CODEX_MODEL"] == "gpt-5" && env["CALLREC_API_KEY"] == nil)
+
+    // Models: a chosen model that is not downloaded falls back to the default; SHA-256 of a file.
+    settings.set("ggml-no-such-model.bin", forKey: "whisperModel")
+    precondition(WhisperModel.selected(settings).file == WhisperModel.all[0].file)
+    precondition(Settings.pipelineEnvironment([:], settings, apiKey: key)["CALLREC_MODEL"]?.hasSuffix("models/ggml-large-v3-turbo-q8_0.bin") == true)
+    let abc = base.appendingPathComponent("abc.txt")
+    try! "abc".write(to: abc, atomically: true, encoding: .utf8)
+    precondition(sha256(of: abc) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+
+    // Browsers: only a call open in a tab counts.
+    for url in ["https://meet.google.com/abc-defg-hij", "https://meet.google.com/abc-defg-hij?authuser=1",
+                "https://teams.microsoft.com/v2/", "https://app.zoom.us/wc/123456789/join", "https://us05web.zoom.us/wc/1/start"] {
+        precondition(isCallURL(url), url)
+    }
+    for url in ["https://chatgpt.com/c/123", "https://meet.google.com/landing", "https://meet.google.com/",
+                "https://zoom.us/pricing", "https://notzoom.us/wc/1", "not a url"] {
+        precondition(!isCallURL(url), url)
+    }
+
+    // History: call folders only, newest first; title from the summary heading, else the name; a failed run.
+    let calls = base.appendingPathComponent("history")
+    for name in ["2026-10-15-1432-sla-sync", "2026-10-16-0900", "2026-10-17-1000-2", "glossary.md", ".current"] {
+        try! FileManager.default.createDirectory(at: calls.appendingPathComponent(name), withIntermediateDirectories: true)
+    }
+    try! "---\nslug: sla-sync\n---\n# SLA синк\n".write(to: calls.appendingPathComponent("2026-10-15-1432-sla-sync/summary.md"),
+                                                     atomically: true, encoding: .utf8)
+    try! "[09:00:00] recording\n[09:30:00] error: summary\n".write(to: calls.appendingPathComponent("2026-10-16-0900/log.txt"),
+                                                              atomically: true, encoding: .utf8)
+    let entries = loadCalls(in: calls)
+    precondition(entries.map(\.title) == [String(localized: "Untitled"), String(localized: "Untitled"), "SLA синк"], "history: \(entries.map(\.title))")
+    precondition(entries[1].failed && !entries[0].failed && entries[2].hasSummary && !entries[2].hasTranscript)
+
+    // The status timer keeps ticking while the menu is open (event-tracking run loop mode).
+    _ = NSApplication.shared  // makes event tracking one of the common modes, as in the app
+    var ticks = 0
+    let timer = everySecond { ticks += 1 }
+    let deadline = Date(timeIntervalSinceNow: 1.5)
+    while Date() < deadline && RunLoop.main.run(mode: .eventTracking, before: deadline) {}
+    timer.invalidate()
+    precondition(ticks >= 1, "the timer does not fire while the menu is open")
+
+    // A restart that keeps failing is retried, then reported lost instead of looking live.
+    let failing = FailingRecorder(folder: base)
+    failing.retryDelay = 0.05
+    var lost: String?
+    failing.onLost = { lost = $0 }
+    failing.scheduleRestart()
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 1))
+    precondition(failing.attempts == 3 && lost != nil, "restart: \(failing.attempts) attempts, lost: \(lost ?? "nil")")
+    // stop() cancels a pending retry: no capture comes back after the recording was stopped.
+    let stopped = FailingRecorder(folder: base)
+    stopped.retryDelay = 1
+    stopped.scheduleRestart()
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.8))
+    stopped.stop()
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.5))
+    precondition(stopped.attempts == 1, "a retry ran after stop()")
+    // In the built app: the Ukrainian table loads, and interpolated keys come out in the format the
+    // table uses (%lld for an Int, %@ for a String). tests/test_l10n.py checks the keys, this the types.
+    if let path = Bundle.main.path(forResource: "uk", ofType: "lproj"), let uk = Bundle(path: path) {
+        precondition(String(localized: "Start recording", bundle: uk) == "Почати запис")
+        precondition(String(localized: "Update available (\(3) new commits)", bundle: uk) == "Є оновлення (нових комітів: 3)")
+        precondition(String(localized: "Found: \("x")", bundle: uk) == "Знайдено: x")
+    } else {
+        precondition(Bundle.main.bundleURL.pathExtension != "app", "the app has no uk.lproj")
+    }
+    print("selftest: OK")
+}
+
+/// A Recorder whose captures never start, for the restart path without touching audio.
+private final class FailingRecorder: Recorder {
+    var attempts = 0
+    override func startSegment() throws {
+        attempts += 1
+        throw AudioError(description: "simulated")
+    }
+}

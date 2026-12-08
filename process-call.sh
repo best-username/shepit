@@ -1,0 +1,306 @@
+#!/bin/bash
+# process-call.sh <call-folder>
+# Turns a Shepit call folder into audio-raw.m4a (stereo as recorded: mic left, call right),
+# audio.m4a (mono mix, echo removed by clean.py), transcript.txt (Whisper's, with misheard names and
+# terms fixed by the summary writer; Whisper's own in transcript-raw.txt) and summary.md. A v1 folder
+# (stereo audio.m4a) is migrated first: its old transcript and summary are kept as *-v1.
+# Each step is skipped when its output already exists, so a re-run resumes where the last one failed.
+# Runs one at a time (lockf): two Whisper runs at once would need 6+ GB.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+CALLS="${CALLS_DIR:-$HOME/Calls}"
+if [ -z "${CALLREC_LOCKED:-}" ]; then
+  mkdir -p "$CALLS"
+  CALLREC_LOCKED=1 exec /usr/bin/lockf -k "$CALLS/.pipeline.lock" "$0" "$@"
+fi
+
+DIR="$(cd "${1:?usage: process-call.sh <call-folder>}" && pwd)"
+GLOSSARY="${GLOSSARY:-$CALLS/glossary.md}"
+WHISPER_BIN="${WHISPER_BIN:-whisper-cli}"
+LANGUAGE="${CALLREC_LANG:-auto}"          # a Whisper language code or auto, from the settings window
+SUMMARY="${CALLREC_SUMMARY:-claude}"      # claude | codex | api | none, from the settings window
+# Optional: without Claude Code the transcript is the result and the folder keeps its time name.
+CLAUDE_BIN="${CLAUDE_BIN:-$(command -v claude || echo "$HOME/.local/bin/claude")}"
+CODEX_BIN="${CODEX_BIN:-$(command -v codex || echo /opt/homebrew/bin/codex)}"
+# A 30-min call on sonnet: high ~1.5 min and ~$0.1; medium 16 s but half the detail; max ~11 min.
+# Redo a summary: rm <folder>/summary.md; CALLREC_SUMMARY_EFFORT=max (or CALLREC_SUMMARY_MODEL=opus) process-call.sh <folder>
+SUMMARY_MODEL="${CALLREC_SUMMARY_MODEL:-sonnet}"
+SUMMARY_EFFORT="${CALLREC_SUMMARY_EFFORT:-high}"
+MODEL="${CALLREC_MODEL:-$HERE/models/ggml-large-v3-turbo-q8_0.bin}"   # chosen in the settings (Моделі)
+VAD_MODEL="$HERE/models/ggml-silero-v5.1.2.bin"
+STEP=start
+
+# Run by hand from a terminal: keep the output in the folder's log as well.
+if [ -t 1 ]; then exec > >(tee -a "$DIR/log.txt") 2>&1; fi
+
+# Notifications and speaker labels in the language of Shepit's UI (same rule as install.sh and call);
+# CALLREC_UI_LANG (uk | en) overrides it, for the tests.
+UK="$({ if [ -n "${CALLREC_UI_LANG:-}" ]; then echo "$CALLREC_UI_LANG"; else
+  defaults read local.callrecorder AppleLanguages 2>/dev/null || defaults read -g AppleLanguages 2>/dev/null; fi; } \
+  | tr -d ' "(),' | grep -m1 -E '^(uk|en)' | grep '^uk' || true)"
+t() { if [ -n "$UK" ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
+log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
+notify() {
+  [ -n "${CALLREC_NO_NOTIFY:-}" ] && return 0
+  osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' \
+    -e 'end run' "Shepit" "$1" >/dev/null 2>&1 || true
+}
+# An EXIT trap, not ERR: /bin/bash 3.2 runs ERR only after a failed *simple* command, so a
+# failing pipeline or subshell (the summary step) would exit through `set -e` silently.
+on_exit() {
+  local rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  rm -rf "$DIR/transcript.tmp" "$DIR/transcript.fixed" "$DIR/summary.tmp" "$DIR/.tmp" "$DIR"/*.part
+  log "error: $STEP"
+  notify "$(t "Не вдалося: $STEP — $(basename "$DIR")" "Failed: $STEP — $(basename "$DIR")")"
+}
+trap on_exit EXIT
+
+duration() { afinfo "$1" | awk -F': ' '/estimated duration/ { print $2 }'; }
+channels() { afinfo "$1" | awk '/^Data format:/ { print $3; exit }'; }
+# encode <wav> <m4a> <bitrate>: via .tmp, so a killed encode never leaves a finished-looking file
+encode() {
+  mkdir -p "$DIR/.tmp"
+  afconvert -f m4af -d aac -b "$3" "$1" "$DIR/.tmp/encode.m4a"
+  awk -v a="$(duration "$1")" -v b="$(duration "$DIR/.tmp/encode.m4a")" \
+    'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d <= 1) }' \
+    || { log "$(basename "$2") and $(basename "$1") durations differ"; false; }
+  mv "$DIR/.tmp/encode.m4a" "$2"
+}
+clean() { uv run --quiet --no-project --python 3.12 --with numpy python "$HERE/clean.py" "$@"; }
+TAB="$(printf '\t')"  # BSD sed takes no \t in a replacement
+# Whisper lines as "<start with ms><TAB>[hh:mm:ss] <label>: text"; the first field sorts two passes by time.
+# One word per line (<time> TAB <speaker> TAB <word>): with the glossary prompt Whisper glues
+# replies minutes apart into one segment stamped with the first one's time; words keep their own.
+transcribe() {
+  "$WHISPER_BIN" -m "$MODEL" -l "$LANGUAGE" -np --prompt "$(glossary_prompt)" --carry-initial-prompt \
+    --vad -vm "$VAD_MODEL" -ml 1 -sow -f "$1" \
+    | sed -nE "s/^\[([0-9:]+\.[0-9]+) --> [^]]*\] +([^ ].*)\$/\1${TAB}$2${TAB}\2/p"
+}
+# Words sorted by time → lines: a new line on a new speaker, a pause over 3 s, or at a sentence
+# end past 40 words. Word times are approximate: in cross-talk a short reply can land 1–3 s off.
+# LC_ALL=C: macOS awk compares strings by collation, where «Я» and «Інші» come out equal.
+lines() {
+  LC_ALL=C awk -F "$TAB" '
+    { split($1, a, ":"); t = a[1] * 3600 + a[2] * 60 + a[3] }
+    $2 != who || t - last > 3 || (n >= 40 && prev ~ /[.?!]$/) {
+      if (line != "") print line
+      line = "[" substr($1, 1, 8) "] " $2 ":"; who = $2; n = 0
+    }
+    { line = line " " $3; last = t; prev = $3; n++ }
+    END { if (line != "") print line }'
+}
+# A 1–2 word line wedged into the other speaker's turn (that turn resumes within 3 s) is mostly a
+# word whose approximate time landed mid-sentence, or a «так»: it stays inside that turn, in brackets.
+fold_wedges() {
+  LC_ALL=C awk '
+    function sec(l) { return substr(l, 2, 2) * 3600 + substr(l, 5, 2) * 60 + substr(l, 8, 2) }
+    function who(l,  s) { s = substr(l, 12); return substr(s, 1, index(s, ":") - 1) }   # after "[hh:mm:ss] "
+    function text(l) { return substr(l, index(l, ": ") + 2) }
+    { l[NR] = $0 }
+    END {
+      out = l[1]
+      for (i = 2; i <= NR; i++) {
+        c = l[i]; n = l[i + 1]
+        if (i < NR && split(text(c), w, " ") <= 2 && who(n) == who(out) && who(c) != who(out) && sec(n) - sec(c) <= 3) {
+          out = out " (" who(c) ": " text(c) ") " text(n); i++
+        } else { if (out != "") print out; out = c }
+      }
+      if (out != "") print out
+    }'
+}
+
+# Canonical spellings from the glossary ("- SLA (кажуть …) — …" -> "SLA"), in file order:
+# whisper.cpp keeps the end of an over-long prompt, so the most important entries go last.
+# Any OpenAI-compatible chat API (OpenAI, Claude, OpenRouter, Ollama): system prompt as $1, the
+# user message on stdin, the answer on stdout. The key goes to curl through stdin (-K -), never on its
+# command line, where `ps` shows it.
+summary_api() {
+  [ -n "${CALLREC_API_MODEL:-}" ] || { log "$STEP: no API model in the settings" >&2; return 1; }
+  jq -n --arg system "$1" --rawfile user /dev/stdin --arg model "$CALLREC_API_MODEL" \
+    '{model: $model, messages: [{role: "system", content: $system}, {role: "user", content: $user}]}' \
+    > "$DIR/.tmp/request.json"
+  { [ -z "${CALLREC_API_KEY:-}" ] || printf 'header = "Authorization: Bearer %s"\n' "$CALLREC_API_KEY"; } \
+    | curl -sS --fail-with-body --max-time 900 -K - -H 'Content-Type: application/json' \
+        --data-binary @"$DIR/.tmp/request.json" "${CALLREC_API_URL:-https://api.openai.com/v1}/chat/completions" \
+        > "$DIR/.tmp/response.json" \
+    || { log "$STEP API: $(head -c 500 "$DIR/.tmp/response.json")" >&2; return 1; }
+  jq -r '.choices[0].message.content // empty' "$DIR/.tmp/response.json"
+}
+
+# The writer chosen in the settings (the summary's, also used by the fix step) is there.
+writer_ready() {
+  case "$SUMMARY" in none) return 1 ;; claude) [ -x "$CLAUDE_BIN" ] ;; codex) [ -x "$CODEX_BIN" ] ;; *) return 0 ;; esac
+}
+# What the writer reads: the whole glossary, then the transcript.
+with_glossary() { cat "$GLOSSARY" 2>/dev/null || true; printf '\n# Transcript\n\n'; cat "$DIR/transcript.txt"; }
+# write_with <prompt> <out>: stdin to the writer, its answer into <out>; a failure is logged with its reason.
+# No session file and no auto-memory folder: nothing about the call is left in ~/.claude/projects
+# (kept cleanupPeriodDays, 365 here), so deleting the call folder deletes the call.
+# CLAUDE_CODE_EFFORT_LEVEL beats --effort, and a Claude Code session exports the user's own level
+# (max) to everything it starts, this app included: the first real daily got max and took 11 min.
+# Codex: read-only sandbox, no session files; the input arrives as a <stdin> block after the prompt.
+# Its stderr echoes the transcript, so it stays out of log.txt and only its tail is logged on a failure.
+write_with() {
+  mkdir -p "$DIR/.tmp"
+  case "$SUMMARY" in
+    codex)
+      "$CODEX_BIN" exec --ephemeral --skip-git-repo-check --sandbox read-only -C "$DIR" \
+          -c model_reasoning_effort=high ${CALLREC_CODEX_MODEL:+-m "$CALLREC_CODEX_MODEL"} \
+          -o "$2" "$1" > /dev/null 2> "$DIR/.tmp/codex.log" \
+        || { log "$STEP: Codex failed: $(tail -c 300 "$DIR/.tmp/codex.log" | tr '\n' ' ')(logged out? run codex login, then process again)"; return 1; } ;;
+    api) summary_api "$1" > "$2" ;;
+    *)
+      (cd "$DIR" && CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 CLAUDE_CODE_EFFORT_LEVEL="$SUMMARY_EFFORT" \
+         "$CLAUDE_BIN" -p "$1" --model "$SUMMARY_MODEL" --effort "$SUMMARY_EFFORT" \
+         --setting-sources project,local --tools "" --disable-slash-commands --strict-mcp-config \
+         --no-session-persistence) > "$2" \
+        || { log "$STEP: Claude Code failed: $(head -c 300 "$2" | tr '\n' ' ')(logged out? run claude once, then process again)"; return 1; } ;;
+  esac
+}
+# fix_kept <whisper's> <fixed>: the fix kept every line, its time and speaker, and at least 90% of the words.
+fix_kept() {
+  local a b
+  a="$(awk 'END { print NR }' "$1")"; b="$(awk 'END { print NR }' "$2")"
+  [ "$a" = "$b" ] || { log "fix: $b lines instead of $a"; return 1; }
+  [ "$(sed -E 's/^(\[[0-9:]+\] [^:]*):.*/\1/' "$1")" = "$(sed -E 's/^(\[[0-9:]+\] [^:]*):.*/\1/' "$2")" ] \
+    || { log "fix: a time or a speaker changed"; return 1; }
+  a="$(wc -w < "$1")"; b="$(wc -w < "$2")"
+  [ $((b * 10)) -ge $((a * 9)) ] || { log "fix: $((b)) words instead of $((a))"; return 1; }
+}
+
+glossary_prompt() {
+  [ -f "$GLOSSARY" ] || return 0
+  awk '/^- / { s = substr($0, 3); sub(/ \(.*/, "", s); sub(/ —.*/, "", s); printf "%s%s", (n++ ? ", " : ""), s }' "$GLOSSARY"
+}
+
+STEP=migrate
+if [ -f "$DIR/audio.m4a" ] && [ ! -f "$DIR/audio-raw.m4a" ] && [ "$(channels "$DIR/audio.m4a")" = 2 ]; then
+  log "step: migrate"
+  [ ! -f "$DIR/summary.md" ] || mv "$DIR/summary.md" "$DIR/summary-v1.md"
+  [ ! -f "$DIR/transcript.txt" ] || mv "$DIR/transcript.txt" "$DIR/transcript-v1.txt"
+  mv "$DIR/audio.m4a" "$DIR/audio-raw.m4a"  # last: until it has moved, a re-run carries on migrating
+fi
+
+STEP=audio
+if ls "$DIR"/*.caf >/dev/null 2>&1 && [ ! -f "$DIR/audio-raw.m4a" ]; then
+  log "step: audio"
+  rm -rf "$DIR/.tmp"
+  mkdir "$DIR/.tmp"
+  for f in "$DIR"/*.caf; do
+    afconvert -f WAVE -d LEI16@16000 -c 1 "$f" "$DIR/.tmp/$(basename "${f%.caf}").wav"
+  done
+  keep="$(tr -dc 0-9 2>/dev/null < "$DIR/keep-seconds" || true)"  # written by a quiet-call auto-stop
+  uv run --quiet --no-project --python 3.12 --with numpy python "$HERE/merge.py" "$DIR/.tmp" "$DIR/raw16k.wav" ${keep:+--keep "$keep"}
+  encode "$DIR/raw16k.wav" "$DIR/audio-raw.m4a" 64000
+  rm -rf "$DIR"/*.caf "$DIR/.tmp" "$DIR/keep-seconds"  # raw16k.wav stays for the clean step
+fi
+
+STEP=clean
+if [ ! -f "$DIR/audio.m4a" ]; then
+  log "step: clean"
+  if [ ! -f "$DIR/raw16k.wav" ]; then
+    mkdir -p "$DIR/.tmp"
+    afconvert -f WAVE -d LEI16@16000 "$DIR/audio-raw.m4a" "$DIR/.tmp/raw16k.wav"
+    mv "$DIR/.tmp/raw16k.wav" "$DIR/raw16k.wav"
+  fi
+  clean "$DIR/raw16k.wav" "$DIR"
+  encode "$DIR/mix16k.wav" "$DIR/audio.m4a" 48000
+  rm -rf "$DIR/raw16k.wav" "$DIR/mix16k.wav" "$DIR/.tmp"
+fi
+
+STEP=transcript
+if [ ! -f "$DIR/transcript.txt" ]; then
+  log "step: transcript"
+  mkdir -p "$DIR/.tmp"
+  # a transcript redo: the stems come back from audio-raw.m4a, audio.m4a is left as it is
+  if [ ! -f "$DIR/me16k.wav" ] || [ ! -f "$DIR/others16k.wav" ]; then
+    afconvert -f WAVE -d LEI16@16000 "$DIR/audio-raw.m4a" "$DIR/.tmp/raw16k.wav"
+    clean "$DIR/.tmp/raw16k.wav" "$DIR"
+    rm -f "$DIR/mix16k.wav"
+  fi
+  transcribe "$DIR/others16k.wav" "$(t Інші Others)" > "$DIR/.tmp/others.txt"
+  transcribe "$DIR/me16k.wav" "$(t Я Me)" > "$DIR/.tmp/me.txt"
+  # stable sort: at the same time the others come first
+  LC_ALL=C sort -s -t "$TAB" -k1,1 "$DIR/.tmp/others.txt" "$DIR/.tmp/me.txt" | lines | fold_wedges > "$DIR/transcript.tmp"
+  mv "$DIR/transcript.tmp" "$DIR/transcript.txt"
+  rm -rf "$DIR/me16k.wav" "$DIR/others16k.wav" "$DIR/.tmp" "$DIR/transcript-raw.txt"
+fi
+
+# Whisper hears names and English terms wrong even with the glossary prompt (it keeps only the
+# prompt's last ~224 tokens). The summary writer gets the whole glossary and fixes the transcript
+# before the summary; Whisper's own stays as transcript-raw.txt. A fix that loses a line, a time, a
+# speaker or over a tenth of the words is thrown away, and a failed fix is not fatal: the summary
+# step reports a broken writer. Not redone once the summary exists.
+STEP=fix
+if [ ! -f "$DIR/summary.md" ] && [ ! -f "$DIR/transcript-raw.txt" ] && grep -q '[^[:space:]]' "$DIR/transcript.txt" && writer_ready; then
+  log "step: fix"
+  if with_glossary | write_with "$(cat "$HERE/fix-prompt.md")" "$DIR/transcript.fixed" \
+    && fix_kept "$DIR/transcript.txt" "$DIR/transcript.fixed"; then
+    cp "$DIR/transcript.txt" "$DIR/transcript-raw.txt"
+    awk 1 "$DIR/transcript.fixed" > "$DIR/transcript.tmp"   # awk 1: a last line without a newline gets one
+    mv "$DIR/transcript.tmp" "$DIR/transcript.txt"
+  else
+    log "warning: fix: not applied, the transcript stays as Whisper wrote it"
+  fi
+  rm -f "$DIR/transcript.fixed"
+fi
+
+# The prompt is English; the summary is written in the language set for the call.
+case "$LANGUAGE" in
+  uk) SUMMARY_LANG=Ukrainian ;; en) SUMMARY_LANG=English ;; pl) SUMMARY_LANG=Polish ;; de) SUMMARY_LANG=German ;;
+  fr) SUMMARY_LANG=French ;; es) SUMMARY_LANG=Spanish ;; it) SUMMARY_LANG=Italian ;; pt) SUMMARY_LANG=Portuguese ;;
+  *) SUMMARY_LANG="the main language of the call" ;;
+esac
+PROMPT="$(cat "$HERE/summary-prompt.md")
+
+Summary language: $SUMMARY_LANG."
+
+STEP=summary
+if [ -f "$DIR/summary.md" ]; then
+  :
+elif ! grep -q '[^[:space:]]' "$DIR/transcript.txt"; then
+  log "summary: skipped, nobody spoke"
+elif [ "$SUMMARY" = none ]; then
+  log "summary: off in the settings; the transcript is the result"
+elif [ "$SUMMARY" = claude ] && [ ! -x "$CLAUDE_BIN" ]; then
+  log "summary: skipped, no Claude Code CLI (claude); the transcript is the result"
+elif [ "$SUMMARY" = codex ] && [ ! -x "$CODEX_BIN" ]; then
+  log "summary: skipped, no Codex CLI (codex); the transcript is the result"
+else
+  case "$SUMMARY" in
+    codex) log "step: summary (Codex${CALLREC_CODEX_MODEL:+, $CALLREC_CODEX_MODEL})" ;;
+    api) log "step: summary (API, ${CALLREC_API_MODEL:-no model})" ;;
+    *) log "step: summary" ;;
+  esac
+  with_glossary | write_with "$PROMPT" "$DIR/summary.tmp"
+fi
+if [ -f "$DIR/summary.tmp" ]; then
+  [ "$(head -1 "$DIR/summary.tmp")" = "---" ] || { log "summary has no front matter"; false; }
+  mv "$DIR/summary.tmp" "$DIR/summary.md"
+fi
+
+STEP=name
+if [ -f "$DIR/summary.md" ] && [[ $(basename "$DIR") =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}(-[0-9]+)?$ ]]; then
+  slug="$(awk 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit } /^slug: / { print $2; exit }' "$DIR/summary.md")"
+  if [[ $slug =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] && [ ${#slug} -le 60 ]; then
+    new="$DIR-$slug"
+    if [ -e "$new" ]; then new="$new-$(date +%H%M%S)"; fi
+    mv "$DIR" "$new"
+    if [ -f "$CALLS/.current" ] && [ "$(sed -n 1p "$CALLS/.current")" = "$DIR" ]; then
+      { echo "$new"; sed -n 2p "$CALLS/.current"; } > "$CALLS/.current.tmp"
+      mv "$CALLS/.current.tmp" "$CALLS/.current"
+    fi
+    DIR="$new"
+  else
+    log "warning: no usable slug in summary.md, keeping $(basename "$DIR")"
+  fi
+fi
+
+# Every output exists by now: drop work files a skipped or interrupted step left behind.
+rm -rf "$DIR/.tmp" "$DIR"/*.part "$DIR"/{raw,mix,me,others}16k.wav
+STEP=done
+log "done: $DIR"
+if [ -f "$DIR/summary.md" ]; then notify "$(t "Саммарі готове" "Summary ready"): $(basename "$DIR")"
+else notify "$(t "Транскрипт готовий" "Transcript ready"): $(basename "$DIR")"; fi

@@ -1,0 +1,337 @@
+#!/bin/bash
+# Checks process-call.sh end to end with fake whisper and claude: merge, stereo audio-raw.m4a +
+# clean step + mono audio.m4a, transcript format, glossary prompt, summary + slug rename, .current
+# update, idempotent re-run, resume after a failed summary, a bad slug, a silent call channel, flat
+# merge and clean memory on a long call, v1 folder migration (also interrupted), resume after a
+# crash inside clean, two-pass Я/Інші (Me/Others in English) transcript and its redo from audio-raw.m4a, no work files after an audio redo,
+# no Claude CLI, an empty transcript, the quiet tail cut after an auto-stop, summary off, API summary
+# and its failure, the language setting, Codex summary and its failure, English speaker labels, the LLM
+# fix of the transcript and its fallback.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+export CALLS_DIR="$T/Calls" GLOSSARY="$T/glossary.md" CALLREC_LANG=uk CALLREC_UI_LANG=uk CALLREC_NO_NOTIFY=1
+export WHISPER_BIN="$T/fake-whisper" CLAUDE_BIN="$T/fake-claude"
+export FAKE_PROMPT_OUT="$T/prompt.txt" FAKE_CLAUDE_IN="$T/claude-in.txt"
+export CLAUDE_CODE_EFFORT_LEVEL=max   # what the app inherits when a Claude Code session started it
+mkdir -p "$CALLS_DIR"
+
+cat > "$WHISPER_BIN" <<'EOF'
+#!/bin/bash
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --prompt) printf '%s' "$2" > "$FAKE_PROMPT_OUT" ;;
+    -f) f="$(basename "$2")" ;;
+    -ml) ml="$2" ;;
+    -sow) sow=1 ;;
+  esac
+  shift
+done
+[ "${ml:-}" = 1 ] && [ -n "${sow:-}" ] || exit 0   # one word per line, or no transcript at all
+[ -z "${FAKE_SILENT:-}" ] || exit 0                 # nobody spoke
+if [ "$f" = me16k.wav ]; then
+  printf '[00:00:%s --> 00:00:03.000]   %s\n' 01.000 Я 01.300 кажу. 02.000 Так. 09.200 Угу.
+else
+  printf '[00:00:%s --> 00:00:09.500]   %s\n' 00.000 Привіт, 00.400 обговорюємо 00.800 SLA. 02.100 Другий 02.500 рядок.
+  echo "[00:00:03.000 --> 00:00:03.000]   "
+  echo "[00:00:09.000 --> 00:00:09.500]   Пізніше."
+  echo "[00:00:09.600 --> 00:00:09.900]   Ще."
+fi
+EOF
+cat > "$CLAUDE_BIN" <<'EOF'
+#!/bin/bash
+# The fix step: the transcript after "# Transcript" comes back with one word changed, or a line short.
+if [[ "$*" == *"speech-to-text transcript"* ]]; then
+  echo "$@ auto-memory-off=${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-}" > "$FAKE_CLAUDE_IN.fix-args"
+  t="$(sed '1,/^# Transcript$/d' | sed '1{/^$/d;}')"
+  case "${FAKE_FIX:-}" in
+    drop) printf '%s\n' "$t" | sed 1d ;;
+    fail) echo "Not logged in · Please run /login"; exit 1 ;;
+    *) printf '%s\n' "$t" | sed 's/Привіт,/Вітаю,/' ;;
+  esac
+  exit 0
+fi
+echo "$@ auto-memory-off=${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-} effort-env=${CLAUDE_CODE_EFFORT_LEVEL:-}" > "$FAKE_CLAUDE_IN.args"
+cat > "$FAKE_CLAUDE_IN"
+printf -- '---\nslug: %s\n---\n# Тест\n\n## Коротко\nТест.\n' "${FAKE_SLUG:-sla-test-call}"
+EOF
+chmod +x "$WHISPER_BIN" "$CLAUDE_BIN"
+
+printf '# Глосарій\n\n## Терміни\n- ISO 9001 — стандарт якості\n- SLA (кажуть «есельей») — угода про рівень сервісу\n\n## Люди\n- Тарас Коваль (Тарік) — PO\n' > "$GLOSSARY"
+
+say -o "$T/voice.aiff" "testing one two three"
+uv run --quiet --no-project --python 3.12 python -c "
+import wave
+with wave.open('$T/silence.wav', 'wb') as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000); w.writeframes(bytes(2 * 48000 * 2))
+"
+
+# make_call <name> [system source]: segment 1 = voice on both channels (system from the
+# second argument when given), segment 2 = mic only at another rate, as after an AirPods switch.
+make_call() {
+  local d="$CALLS_DIR/$1"
+  mkdir -p "$d"
+  afconvert -f caff -d LEI16@48000 "$T/voice.aiff" "$d/mic-1.caf"
+  afconvert -f caff -d LEI16@48000 "${2:-$T/voice.aiff}" "$d/system-1.caf"
+  afconvert -f caff -d LEI16@24000 "$T/voice.aiff" "$d/mic-2.caf"
+  echo "$d"
+}
+
+# 1. Full run on a folder without a user-given name.
+D="$(make_call 2026-10-15-1432)"
+printf '%s\nreq-1\n' "$D" > "$CALLS_DIR/.current"
+"$HERE/process-call.sh" "$D" > "$T/run1.log" 2>&1 || { cat "$T/run1.log"; fail "first run"; }
+N="$D-sla-test-call"
+[ -d "$N" ] || fail "folder not renamed to the slug"
+[ "$(cat "$CALLS_DIR/.current")" = "$(printf '%s\nreq-1' "$N")" ] || fail ".current not updated: $(cat "$CALLS_DIR/.current")"
+[ -f "$N/audio.m4a" ] || fail "no audio.m4a"
+afinfo "$N/audio.m4a" | grep -q '1 ch' || fail "audio.m4a is not mono"
+afinfo "$N/audio-raw.m4a" | grep -q '2 ch' || fail "audio-raw.m4a is not stereo"
+grep -q 'clean: echo' "$T/run1.log" || fail "no clean line"
+! ls "$N"/*.caf >/dev/null 2>&1 || fail "CAF files left behind"
+for f in raw16k.wav mix16k.wav .tmp; do [ ! -e "$N/$f" ] || fail "$f left behind"; done
+! ls "$N"/*.part >/dev/null 2>&1 || fail ".part files left behind"
+[ "$(cat "$N/transcript.txt")" = "$(printf '%s\n' '[00:00:00] Інші: Вітаю, обговорюємо SLA.' '[00:00:01] Я: Я кажу. Так.' \
+  '[00:00:02] Інші: Другий рядок.' '[00:00:09] Інші: Пізніше. (Я: Угу.) Ще.')" ] || fail "transcript: $(cat "$N/transcript.txt")"
+for f in me16k.wav others16k.wav; do [ ! -e "$N/$f" ] || fail "$f left behind"; done
+head -1 "$N/transcript-raw.txt" | grep -q 'Інші: Привіт, обговорюємо' || fail "Whisper's transcript not kept as transcript-raw.txt"
+grep -q 'Вітаю, обговорюємо' "$FAKE_CLAUDE_IN" || fail "summary did not get the fixed transcript"
+grep -q -- '--no-session-persistence .*auto-memory-off=1$' "$FAKE_CLAUDE_IN.fix-args" || fail "fix leaves the call in ~/.claude/projects"
+grep -q 'author of the recording' "$FAKE_CLAUDE_IN.args" || fail "summary prompt does not explain the speaker labels"
+[ "$(cat "$FAKE_PROMPT_OUT")" = "ISO 9001, SLA, Тарас Коваль" ] || fail "glossary prompt: $(cat "$FAKE_PROMPT_OUT")"
+grep -q 'Тарас Коваль (Тарік)' "$FAKE_CLAUDE_IN" && grep -q '^# Transcript' "$FAKE_CLAUDE_IN" && grep -q 'Summary language: Ukrainian' "$FAKE_CLAUDE_IN.args" \
+  || fail "claude did not get glossary + transcript"
+grep -q -- '--no-session-persistence .*auto-memory-off=1 ' "$FAKE_CLAUDE_IN.args" \
+  || fail "claude leaves the call in ~/.claude/projects: $(cat "$FAKE_CLAUDE_IN.args")"
+grep -q -- '--effort high .*effort-env=high$' "$FAKE_CLAUDE_IN.args" \
+  || fail "summary effort not pinned to high: $(cat "$FAKE_CLAUDE_IN.args")"
+head -1 "$N/summary.md" | grep -qx -- '---' || fail "summary.md lost its front matter"
+grep -q "done: $N" "$T/run1.log" || fail "no done line"
+
+# 2. A re-run does nothing.
+"$HERE/process-call.sh" "$N" > "$T/run2.log" 2>&1 || fail "re-run"
+! grep -q 'step:' "$T/run2.log" || fail "re-run repeated a step: $(grep step: "$T/run2.log")"
+
+# 3. The summary fails (Claude Code logged out): its reason and an error line, no half-written summary, transcript kept; a re-run resumes there.
+D="$(make_call 2026-10-15-1500-sla)"
+printf '#!/bin/bash\ncat >/dev/null; echo "Not logged in · Please run /login"; exit 1\n' > "$T/logged-out-claude"
+chmod +x "$T/logged-out-claude"
+if CLAUDE_BIN="$T/logged-out-claude" "$HERE/process-call.sh" "$D" > "$T/run3.log" 2>&1; then fail "failed summary not reported"; fi
+grep -q 'error: summary' "$T/run3.log" || fail "no 'error: summary' line"
+grep -q 'Claude Code failed: Not logged in' "$T/run3.log" || { cat "$T/run3.log"; fail "claude's reason not in the log"; }
+[ -f "$D/transcript.txt" ] && [ ! -e "$D/summary.md" ] && [ ! -e "$D/summary.tmp" ] || fail "state after a failed summary"
+"$HERE/process-call.sh" "$D" > "$T/run4.log" 2>&1 || fail "resume"
+grep -q 'step: summary' "$T/run4.log" && ! grep -q 'step: transcript' "$T/run4.log" || fail "resume did not start at summary"
+[ -d "$D" ] || fail "a user-named folder was renamed"
+
+# 4. A slug Claude got wrong keeps the date name.
+D="$(make_call 2026-10-15-1600)"
+FAKE_SLUG='Bad Slug!' "$HERE/process-call.sh" "$D" > "$T/run5.log" 2>&1 || fail "bad-slug run"
+[ -d "$D" ] && grep -q 'warning: no usable slug' "$T/run5.log" || fail "bad slug handling"
+
+# 5. A silent call channel is reported, not fatal.
+D="$(make_call 2026-10-15-1700-silent "$T/silence.wav")"
+"$HERE/process-call.sh" "$D" > "$T/run6.log" 2>&1 || fail "silent-channel run"
+grep -q 'warning: канал дзвінка порожній' "$T/run6.log" || fail "no warning for a silent call channel"
+grep -q 'clean: echo no' "$T/run6.log" || fail "silent call channel: AEC should be off"
+
+# 6. merge.py memory stays flat on a 1-hour segment.
+mkdir "$T/long"
+uv run --quiet --no-project --python 3.12 python -c "
+import wave
+for name in ('mic-1.wav', 'system-1.wav'):
+    with wave.open('$T/long/' + name, 'wb') as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        for _ in range(60): w.writeframes(b'\x10\x00' * 16000 * 60)
+"
+out="$(uv run --quiet --no-project --python 3.12 --with numpy python "$HERE/merge.py" "$T/long" "$T/long.wav")"
+rss="$(echo "$out" | sed -nE 's/.*rss_mb=([0-9]+).*/\1/p')"
+[ -n "$rss" ] && [ "$rss" -lt 150 ] || fail "merge.py memory is not flat: $out"
+
+# 7. clean.py memory stays flat: an hour needs at most 50 MB more than two minutes.
+uv run --quiet --no-project --python 3.12 --with numpy python -c "
+import sys, wave
+sys.path.insert(0, '$HERE')
+import clean
+block = clean.synth(60).tobytes()
+for name, minutes in (('short', 2), ('long', 60)):
+    with wave.open('$T/' + name + '.wav', 'wb') as w:
+        w.setnchannels(2); w.setsampwidth(2); w.setframerate(16000)
+        for _ in range(minutes): w.writeframes(block)
+"
+clean_rss() {
+  mkdir -p "$T/$1"
+  uv run --quiet --no-project --python 3.12 --with numpy python "$HERE/clean.py" "$T/$1.wav" "$T/$1" \
+    | sed -nE 's/.*rss_mb=([0-9]+).*/\1/p'
+}
+short="$(clean_rss short)"; long="$(clean_rss long)"
+[ -n "$short" ] && [ -n "$long" ] && [ "$long" -le $((short + 50)) ] \
+  || fail "clean.py memory grows with the call: 2 min ${short} MB, 1 h ${long} MB"
+
+# v1 folder: stereo audio.m4a with transcript and summary, as v1 left it.
+make_v1() {
+  local d="$CALLS_DIR/$1"
+  mkdir -p "$d"
+  cp "$N/audio-raw.m4a" "$d/audio.m4a"
+  echo "old transcript" > "$d/transcript.txt"
+  printf -- '---\nslug: old\n---\nold summary\n' > "$d/summary.md"
+  echo "$d"
+}
+
+# 8. A v1 folder is migrated: old files kept as -v1, the stereo becomes audio-raw.m4a, audio.m4a is remade mono.
+D="$(make_v1 2026-10-14-1000-old)"
+cp "$D/audio.m4a" "$T/v1-audio.m4a"
+"$HERE/process-call.sh" "$D" > "$T/run8.log" 2>&1 || { cat "$T/run8.log"; fail "v1 folder"; }
+cmp -s "$D/audio-raw.m4a" "$T/v1-audio.m4a" || fail "audio-raw.m4a is not the v1 audio"
+[ "$(cat "$D/transcript-v1.txt")" = "old transcript" ] && grep -q 'old summary' "$D/summary-v1.md" || fail "v1 files"
+afinfo "$D/audio.m4a" | grep -q '1 ch' && [ -f "$D/transcript.txt" ] && [ -f "$D/summary.md" ] || fail "v1 folder not remade"
+"$HERE/process-call.sh" "$D" > "$T/run8b.log" 2>&1 || fail "re-run on a migrated folder"
+! grep -q 'step:' "$T/run8b.log" && grep -q 'old summary' "$D/summary-v1.md" || fail "migrated folder processed twice"
+D8="$D"
+
+# 9. Migration interrupted after the first move: a re-run finishes it and keeps the moved file.
+D="$(make_v1 2026-10-14-1100-half)"
+mv "$D/summary.md" "$D/summary-v1.md"
+"$HERE/process-call.sh" "$D" > "$T/run9.log" 2>&1 || fail "interrupted migration"
+[ "$(cat "$D/transcript-v1.txt")" = "old transcript" ] && grep -q 'old summary' "$D/summary-v1.md" \
+  && afinfo "$D/audio-raw.m4a" | grep -q '2 ch' || fail "interrupted migration state"
+
+# 10. A crash inside clean left only audio-raw.m4a and a stale .part: a re-run finishes from audio-raw.m4a.
+D="$CALLS_DIR/2026-10-14-1200-crash"; mkdir -p "$D"
+cp "$N/audio-raw.m4a" "$D/"; : > "$D/mix16k.wav.part"
+"$HERE/process-call.sh" "$D" > "$T/run10.log" 2>&1 || fail "resume after a crash in clean"
+afinfo "$D/audio.m4a" | grep -q '1 ch' && [ ! -e "$D/raw16k.wav" ] && ! ls "$D"/*.part >/dev/null 2>&1 \
+  || fail "state after resuming clean"
+
+# 11. Redo the transcript of a migrated folder: the stems come back from audio-raw.m4a, audio.m4a stays.
+cp "$D8/audio.m4a" "$T/v2-audio.m4a"
+rm "$D8/transcript.txt" "$D8/summary.md"
+"$HERE/process-call.sh" "$D8" > "$T/run11.log" 2>&1 || fail "redo transcript"
+grep -q 'clean: echo' "$T/run11.log" && cmp -s "$D8/audio.m4a" "$T/v2-audio.m4a" || fail "audio.m4a changed on a transcript redo"
+grep -q '\] Я: ' "$D8/transcript.txt" && grep -q 'old summary' "$D8/summary-v1.md" || fail "redo result"
+for f in me16k.wav others16k.wav mix16k.wav; do [ ! -e "$D8/$f" ] || fail "$f left behind on redo"; done
+
+# 12. Redo only the audio (rm audio.m4a): the clean step's stems must not stay when the transcript step is skipped.
+rm "$D8/audio.m4a"
+"$HERE/process-call.sh" "$D8" > "$T/run12.log" 2>&1 || fail "redo audio"
+afinfo "$D8/audio.m4a" | grep -q '1 ch' || fail "audio.m4a not remade"
+for f in raw16k.wav mix16k.wav me16k.wav others16k.wav .tmp; do [ ! -e "$D8/$f" ] || fail "$f left behind on an audio redo"; done
+
+# 13. No Claude Code CLI: the transcript is the result, no error, the folder keeps its time name.
+D="$(make_call 2026-10-15-1800)"
+CLAUDE_BIN="$T/no-such-claude" "$HERE/process-call.sh" "$D" > "$T/run13.log" 2>&1 || { cat "$T/run13.log"; fail "run without claude"; }
+grep -q 'summary: skipped, no Claude Code CLI' "$T/run13.log" && grep -q "done: $D" "$T/run13.log" \
+  && [ -s "$D/transcript.txt" ] && [ ! -e "$D/summary.md" ] || fail "no-claude result"
+
+# 14. Nobody spoke (a few seconds started by accident): no summary call, no error.
+D="$(make_call 2026-10-15-1900)"
+rm -f "$FAKE_CLAUDE_IN"
+FAKE_SILENT=1 "$HERE/process-call.sh" "$D" > "$T/run14.log" 2>&1 || { cat "$T/run14.log"; fail "empty transcript"; }
+grep -q 'summary: skipped, nobody spoke' "$T/run14.log" && [ ! -e "$FAKE_CLAUDE_IN" ] && [ ! -e "$D/summary.md" ] \
+  || fail "empty transcript went to claude"
+
+# 15. After a quiet-call auto-stop the app leaves keep-seconds: the audio is cut there.
+D="$(make_call 2026-10-15-2000)"
+echo 1 > "$D/keep-seconds"
+"$HERE/process-call.sh" "$D" > "$T/run15.log" 2>&1 || { cat "$T/run15.log"; fail "keep-seconds run"; }
+N15="$(ls -d "$D"* | head -1)"
+awk -v d="$(afinfo "$N15/audio-raw.m4a" | awk -F': ' '/estimated duration/ { print $2 }')" 'BEGIN { exit !(d > 0.9 && d < 1.2) }' \
+  || fail "audio not cut to 1 s: $(afinfo "$N15/audio-raw.m4a" | grep duration)"
+[ ! -e "$N15/keep-seconds" ] && grep -q 'kept the first 1 s' "$T/run15.log" || fail "keep-seconds state"
+
+# 16. Summary off in the settings: Claude is not called, the transcript is the result.
+D="$(make_call 2026-10-15-2100)"
+rm -f "$FAKE_CLAUDE_IN"
+CALLREC_SUMMARY=none "$HERE/process-call.sh" "$D" > "$T/run16.log" 2>&1 || { cat "$T/run16.log"; fail "summary off"; }
+grep -q 'summary: off in the settings' "$T/run16.log" && [ ! -e "$FAKE_CLAUDE_IN" ] && [ ! -e "$D/summary.md" ] \
+  || fail "summary off still summarised"
+
+# 17. Summary through an OpenAI-compatible API (fake curl), language from the settings: the key
+# reaches curl only on stdin, the request carries the prompt, the transcript and the model.
+mkdir -p "$T/bin"
+cat > "$T/bin/curl" <<'EOF2'
+#!/bin/bash
+echo "$@" > "$FAKE_CURL.args"
+cat > "$FAKE_CURL.config"   # -K -: the config arrives on stdin
+while [ $# -gt 0 ]; do case "$1" in --data-binary) cp "${2#@}" "$FAKE_CURL.body" ;; esac; shift; done
+jq -n '{choices: [{message: {content: "---\nslug: api-call\n---\n# API\n"}}]}'
+EOF2
+chmod +x "$T/bin/curl"
+cat > "$T/lang-whisper" <<'EOF2'
+#!/bin/bash
+while [ $# -gt 0 ]; do [ "$1" = -l ] && echo "$2" >> "$FAKE_LANG"; shift; done
+printf '[00:00:01.000 --> 00:00:02.000]   Hello\n'
+EOF2
+chmod +x "$T/lang-whisper"
+D="$(make_call 2026-10-15-2200)"
+FAKE_CURL="$T/curl" FAKE_LANG="$T/lang" PATH="$T/bin:$PATH" WHISPER_BIN="$T/lang-whisper" CALLREC_LANG=auto \
+  CALLREC_SUMMARY=api CALLREC_API_URL=http://api.test/v1 CALLREC_API_MODEL=test-model CALLREC_API_KEY=sk-secret \
+  "$HERE/process-call.sh" "$D" > "$T/run17.log" 2>&1 || { cat "$T/run17.log"; fail "api summary"; }
+[ -d "$D-api-call" ] && grep -q '^# API' "$D-api-call/summary.md" || fail "api summary not written"
+grep -q 'Authorization: Bearer sk-secret' "$T/curl.config" && ! grep -q sk-secret "$T/curl.args" || fail "api key handling"
+grep -q 'http://api.test/v1/chat/completions' "$T/curl.args" || fail "api url: $(cat "$T/curl.args")"
+jq -e '.model == "test-model" and (.messages[0].content | contains("Summary language: the main language of the call")) and (.messages[1].content | contains("Hello"))' \
+  "$T/curl.body" > /dev/null || fail "api request body"
+[ "$(sort -u "$T/lang")" = auto ] || fail "language not passed: $(cat "$T/lang")"
+
+# 18. The API fails: the error body is in the log, the step fails and a re-run resumes.
+cat > "$T/bin/curl" <<'EOF2'
+#!/bin/bash
+cat > /dev/null; echo '{"error": "invalid api key"}'; exit 22
+EOF2
+D="$(make_call 2026-10-15-2300)"
+if PATH="$T/bin:$PATH" CALLREC_SUMMARY=api CALLREC_API_MODEL=m "$HERE/process-call.sh" "$D" > "$T/run18.log" 2>&1; then
+  fail "api failure not reported"
+fi
+grep -q 'summary API: .*invalid api key' "$T/run18.log" && grep -q 'error: summary' "$T/run18.log" \
+  && [ -s "$D/transcript.txt" ] && [ ! -e "$D/summary.tmp" ] || { cat "$T/run18.log"; fail "api failure state"; }
+
+# 19. Summary by Codex: prompt as the argument, glossary + transcript on stdin, the answer from -o,
+# read-only and ephemeral; its stderr (which echoes the transcript) stays out of the log.
+cat > "$T/fake-codex" <<'EOF2'
+#!/bin/bash
+echo "$@" > "$FAKE_CODEX.args"
+cat > "$FAKE_CODEX.in"
+echo "user instructions: $(head -c 20 "$FAKE_CODEX.in")" >&2
+[ -z "${FAKE_CODEX_FAIL:-}" ] || { echo "Not logged in. Run codex login" >&2; exit 1; }
+while [ $# -gt 0 ]; do [ "$1" = -o ] && printf -- '---\nslug: codex-call\n---\n# Codex\n' > "$2"; shift; done
+echo "final message on stdout"
+EOF2
+chmod +x "$T/fake-codex"
+D="$(make_call 2026-10-16-0100)"
+FAKE_CODEX="$T/codex" CODEX_BIN="$T/fake-codex" CALLREC_SUMMARY=codex CALLREC_CODEX_MODEL=gpt-test \
+  "$HERE/process-call.sh" "$D" > "$T/run19.log" 2>&1 || { cat "$T/run19.log"; fail "codex summary"; }
+[ -d "$D-codex-call" ] && grep -q '^# Codex' "$D-codex-call/summary.md" || fail "codex summary not written"
+for a in exec --ephemeral --skip-git-repo-check '--sandbox read-only' '-m gpt-test' 'model_reasoning_effort=high' slug; do
+  grep -q -- "$a" "$T/codex.args" || fail "codex args lack $a: $(cat "$T/codex.args")"
+done
+grep -q 'ISO 9001' "$T/codex.in" && grep -q 'Привіт' "$T/codex.in" || fail "codex did not get glossary + transcript"
+! grep -q 'user instructions\|final message' "$T/run19.log" "$D-codex-call/log.txt" 2>/dev/null || fail "codex output in the log"
+
+# 20. Codex fails (logged out): its reason in the log, the step fails and can be re-run.
+D="$(make_call 2026-10-16-0200)"
+if FAKE_CODEX="$T/codex" FAKE_CODEX_FAIL=1 CODEX_BIN="$T/fake-codex" CALLREC_SUMMARY=codex \
+  "$HERE/process-call.sh" "$D" > "$T/run20.log" 2>&1; then fail "codex failure not reported"; fi
+grep -q 'Codex failed: .*Not logged in' "$T/run20.log" && grep -q 'error: summary' "$T/run20.log" \
+  && [ -s "$D/transcript.txt" ] && [ ! -e "$D/summary.tmp" ] || { cat "$T/run20.log"; fail "codex failure state"; }
+! grep -q -- '-m ' "$T/codex.args" || fail "codex got a model without one in the settings"
+
+# 21. An English UI: the speaker labels are Me and Others.
+D="$(make_call 2026-10-16-0300)"
+CALLREC_UI_LANG=en CALLREC_SUMMARY=none "$HERE/process-call.sh" "$D" > "$T/run21.log" 2>&1 || { cat "$T/run21.log"; fail "english labels run"; }
+grep -q '^\[00:00:00\] Others: ' "$D/transcript.txt" && grep -q '\] Me: ' "$D/transcript.txt" || fail "english labels: $(cat "$D/transcript.txt")"
+
+# 22. A fix that loses a line is thrown away, and a failed fix is not fatal: the transcript stays as
+# Whisper wrote it, without transcript-raw.txt, and the summary is still written.
+for mode in drop fail; do
+  D="$(make_call 2026-10-16-0400-fix-$mode)"
+  FAKE_FIX=$mode "$HERE/process-call.sh" "$D" > "$T/run22-$mode.log" 2>&1 || { cat "$T/run22-$mode.log"; fail "fix $mode run"; }
+  grep -q 'warning: fix: .*transcript stays as Whisper wrote it' "$T/run22-$mode.log" || { cat "$T/run22-$mode.log"; fail "fix $mode: no warning"; }
+  grep -q 'Інші: Привіт, обговорюємо' "$D/transcript.txt" && [ ! -e "$D/transcript-raw.txt" ] && [ ! -e "$D/transcript.fixed" ] \
+    && [ -f "$D/summary.md" ] || fail "fix $mode: state"
+done
+
+echo "test_pipeline: OK"

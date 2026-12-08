@@ -1,0 +1,718 @@
+import AppKit
+import AVFoundation
+import CryptoKit
+import Security
+import ServiceManagement
+import SwiftUI
+
+/// What the settings window stores (UserDefaults of local.callrecorder) and how the pipeline gets it.
+enum Settings {
+    static let defaultAPIURL = "https://api.openai.com/v1"
+
+    static func callsDir(_ defaults: UserDefaults = .standard) -> URL {
+        defaults.string(forKey: "callsDir").map { URL(fileURLWithPath: $0) }
+            ?? Paths.home.appendingPathComponent("Calls")
+    }
+
+    /// The call languages of the settings window (Whisper codes), besides auto.
+    static let callLanguages = ["uk", "en", "pl", "de", "fr", "es", "it", "pt"]
+
+    /// Until the user picks: the system language if Whisper is offered it here, else auto.
+    static func defaultLanguage(_ preferred: [String] = Locale.preferredLanguages) -> String {
+        let code = preferred.first.map { String($0.prefix { $0 != "-" }) } ?? ""
+        return callLanguages.contains(code) ? code : "auto"
+    }
+
+    /// process-call.sh reads these; run by hand it falls back to ~/Calls, auto, Claude Code.
+    static func pipelineEnvironment(_ base: [String: String], _ defaults: UserDefaults = .standard,
+                                    apiKey: () -> String? = Keychain.read) -> [String: String] {
+        var env = base
+        env["PATH"] = "/opt/homebrew/bin:\(Paths.home.path)/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        env["CALLS_DIR"] = callsDir(defaults).path
+        env["CALLREC_LANG"] = defaults.string(forKey: "language") ?? defaultLanguage()
+        env["CALLREC_MODEL"] = WhisperModel.selected(defaults).path.path
+        let summary = defaults.string(forKey: "summary") ?? defaultSummary()
+        // The settings find the CLIs (also inside the ChatGPT app); the pipeline uses the same ones.
+        if let claude = cliPath("claude") { env["CLAUDE_BIN"] = claude }
+        if let codex = cliPath("codex") { env["CODEX_BIN"] = codex }
+        env["CALLREC_SUMMARY"] = summary
+        if summary == "claude" {
+            env["CALLREC_SUMMARY_MODEL"] = defaults.string(forKey: "summaryModel") ?? "sonnet"
+            env["CALLREC_SUMMARY_EFFORT"] = defaults.string(forKey: "summaryEffort") ?? "high"
+        }
+        if summary == "codex", let model = defaults.string(forKey: "codexModel"), !model.isEmpty {
+            env["CALLREC_CODEX_MODEL"] = model  // unset: Codex's own default model
+        }
+        if summary == "api" {  // the Keychain is touched only when the API is in use
+            env["CALLREC_API_URL"] = defaults.string(forKey: "apiURL") ?? defaultAPIURL
+            env["CALLREC_API_MODEL"] = defaults.string(forKey: "apiModel") ?? ""
+            if let key = apiKey(), !key.isEmpty { env["CALLREC_API_KEY"] = key }
+        }
+        return env
+    }
+
+    /// The Claude Code or Codex CLI (`claude`, `codex`); Codex also inside the ChatGPT or Codex app.
+    static func cliPath(_ name: String) -> String? {
+        ["\(Paths.home.path)/.local/bin/\(name)", "/opt/homebrew/bin/\(name)", "/usr/local/bin/\(name)"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) } ?? (name == "codex" ? bundledCodex : nil)
+    }
+
+    /// The ChatGPT desktop app ships the Codex CLI in its bundle and has moved it between versions
+    /// (Resources/codex, Resources/codex-cli/bin/codex, Resources/codex-cli/CodexCLI.app/…/codex),
+    /// so any executable file named codex under Resources counts. Looked up once per launch.
+    static let bundledCodex = findCodex(in: ["/Applications", "\(Paths.home.path)/Applications"])
+
+    static func findCodex(in appDirs: [String]) -> String? {
+        let fm = FileManager.default
+        for resources in appDirs.flatMap({ dir in ["ChatGPT.app", "Codex.app"].map { "\(dir)/\($0)/Contents/Resources" } }) {
+            guard let files = fm.enumerator(at: URL(fileURLWithPath: resources), includingPropertiesForKeys: [.isRegularFileKey])
+            else { continue }
+            for case let url as URL in files where url.lastPathComponent == "codex"
+                && (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                && fm.isExecutableFile(atPath: url.path) {
+                return url.path
+            }
+        }
+        return nil
+    }
+
+    /// What writes the summary until the user picks: what is installed, Claude Code first.
+    static func defaultSummary(find: (String) -> String? = cliPath) -> String {
+        find("claude") != nil ? "claude" : find("codex") != nil ? "codex" : "none"
+    }
+
+    /// On by default; the choice is stored so a renamed or moved app registers itself again.
+    static func setLoginItem(_ on: Bool) {
+        try? on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
+        UserDefaults.standard.set(on, forKey: "loginItem")
+    }
+
+    static var version: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let short = info["CFBundleShortVersionString"] as? String ?? "?"
+        return (info["ShepitCommit"] as? String).map { "\(short) · \($0)" } ?? short
+    }
+}
+
+/// The summary API key, in the login Keychain rather than in a plist.
+enum Keychain {
+    private static let query: [CFString: Any] = [
+        kSecClass: kSecClassGenericPassword, kSecAttrService: "local.callrecorder", kSecAttrAccount: "summary-api-key",
+    ]
+
+    static func read() -> String? {
+        var q = query
+        q[kSecReturnData] = true
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func save(_ key: String) {
+        SecItemDelete(query as CFDictionary)
+        guard !key.isEmpty else { return }
+        var q = query
+        q[kSecValueData] = Data(key.utf8)
+        SecItemAdd(q as CFDictionary, nil)
+    }
+}
+
+// MARK: - Models
+
+/// The Whisper models the app offers; files live in <repo>/models, as install.sh puts them.
+struct WhisperModel: Identifiable {
+    let file: String
+    let name: String
+    let detail: String
+    let bytes: Int64
+    let sha256: String
+    var id: String { file }
+    var path: URL { Paths.repo.appendingPathComponent("models/\(file)") }
+    var url: URL { URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/\(file)")! }
+    var installed: Bool { FileManager.default.fileExists(atPath: path.path) }
+
+    static let all = [
+        WhisperModel(file: "ggml-large-v3-turbo-q8_0.bin", name: "Whisper large-v3 turbo",
+                     detail: String(localized: "Fast: an hour of a call takes ~1.5 min. The default."), bytes: 874_188_075,
+                     sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1"),
+        WhisperModel(file: "ggml-large-v3-q5_0.bin", name: "Whisper large-v3",
+                     detail: String(localized: "The full model: ~2.5 times slower (an hour takes ~4 min), fuller in places on a trial."), bytes: 1_081_140_203,
+                     sha256: "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1"),
+    ]
+
+    /// The chosen model when its file is there, else the default.
+    static func selected(_ defaults: UserDefaults = .standard) -> WhisperModel {
+        all.first { $0.file == defaults.string(forKey: "whisperModel") && $0.installed } ?? all[0]
+    }
+}
+
+/// Downloads a model into models/<file>.part, checks its SHA-256 and only then renames it.
+final class ModelStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
+    @Published var progress: [String: Double] = [:]
+    @Published var error: String?
+    @Published var revision = 0  // bumped when a file appears or goes, so the list redraws
+    private lazy var session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
+    private var tasks: [Int: WhisperModel] = [:]
+
+    func download(_ model: WhisperModel) {
+        error = nil
+        progress[model.file] = 0
+        let task = session.downloadTask(with: model.url)
+        tasks[task.taskIdentifier] = model
+        task.resume()
+    }
+
+    func cancel(_ model: WhisperModel) {
+        session.getAllTasks { all in
+            all.filter { self.tasks[$0.taskIdentifier]?.file == model.file }.forEach { $0.cancel() }
+        }
+    }
+
+    func delete(_ model: WhisperModel) {
+        try? FileManager.default.removeItem(at: model.path)
+        revision += 1
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData _: Int64,
+                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        guard let model = tasks[downloadTask.taskIdentifier] else { return }
+        let total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : model.bytes
+        progress[model.file] = Double(totalBytesWritten) / Double(total)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        guard let model = tasks[downloadTask.taskIdentifier] else { return }
+        // The temporary file is gone once this returns: move it now, check it off the main queue.
+        let part = model.path.appendingPathExtension("part")
+        try? FileManager.default.removeItem(at: part)
+        do {
+            try FileManager.default.createDirectory(at: part.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: location, to: part)
+        } catch {
+            finish(model, String(localized: "could not save: \(error.localizedDescription)"))
+            return
+        }
+        DispatchQueue.global(qos: .utility).async {
+            let ok = sha256(of: part) == model.sha256
+            if ok { try? FileManager.default.moveItem(at: part, to: model.path) } else { try? FileManager.default.removeItem(at: part) }
+            DispatchQueue.main.async { self.finish(model, ok ? nil : String(localized: "checksum mismatch, the file is deleted")) }
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let error, let model = tasks[task.taskIdentifier] else { return }
+        finish(model, (error as NSError).code == NSURLErrorCancelled ? nil : error.localizedDescription)
+    }
+
+    private func finish(_ model: WhisperModel, _ failure: String?) {
+        progress[model.file] = nil
+        if let failure { error = "\(model.name): \(failure)" }
+        revision += 1
+    }
+}
+
+/// SHA-256 of a file, read in 4 MB chunks so a 1 GB model does not land in memory.
+func sha256(of url: URL) -> String? {
+    guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+    defer { try? handle.close() }
+    var hash = SHA256()
+    while let chunk = try? handle.read(upToCount: 4 << 20), !chunk.isEmpty { hash.update(data: chunk) }
+    return hash.finalize().map { String(format: "%02x", $0) }.joined()
+}
+
+// MARK: - History
+
+/// Dates in the language the UI is shown in, not the region's.
+let uiLocale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")
+
+struct CallEntry: Identifiable, Equatable {
+    let folder: URL
+    let date: Date?
+    let title: String
+    let minutes: Int?
+    let hasSummary: Bool
+    let hasTranscript: Bool
+    let failed: Bool
+    var id: URL { folder }
+}
+
+/// Call folders (YYYY-MM-DD-HHMM[-name]) in `dir`, newest first. The title is the summary's
+/// heading, else the name part of the folder.
+func loadCalls(in dir: URL) -> [CallEntry] {
+    let fm = FileManager.default
+    let parser = DateFormatter()
+    parser.locale = Locale(identifier: "en_US_POSIX")
+    parser.dateFormat = "yyyy-MM-dd-HHmm"
+    let names = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+    return names.compactMap { name -> CallEntry? in
+        guard name.count >= 15, let date = parser.date(from: String(name.prefix(15))) else { return nil }
+        let folder = dir.appendingPathComponent(name)
+        let summary = try? String(contentsOf: folder.appendingPathComponent("summary.md"), encoding: .utf8)
+        let heading = summary?.split(separator: "\n").first { $0.hasPrefix("# ") }.map { String($0.dropFirst(2)) }
+        let rest = name.dropFirst(15).drop { $0 == "-" }
+        let title = heading ?? (rest.isEmpty || rest.allSatisfy(\.isNumber) ? String(localized: "Untitled") : String(rest))
+        let audio = ["audio.m4a", "audio-raw.m4a"].map(folder.appendingPathComponent)
+            .first { fm.fileExists(atPath: $0.path) }
+        let minutes = audio.flatMap { try? AVAudioFile(forReading: $0) }
+            .map { Int((Double($0.length) / $0.fileFormat.sampleRate / 60).rounded()) }
+        let log = (try? String(contentsOf: folder.appendingPathComponent("log.txt"), encoding: .utf8)) ?? ""
+        let last = log.split(separator: "\n").last { $0.hasPrefix("[") } ?? ""
+        return CallEntry(folder: folder, date: date, title: title, minutes: minutes,
+                         hasSummary: summary != nil,
+                         hasTranscript: fm.fileExists(atPath: folder.appendingPathComponent("transcript.txt").path),
+                         failed: last.contains("] error:"))
+    }
+    .sorted { $0.folder.lastPathComponent > $1.folder.lastPathComponent }
+}
+
+final class History: ObservableObject {
+    @Published var calls: [CallEntry] = []
+    func reload() { calls = loadCalls(in: Paths.calls) }
+}
+
+// MARK: - Updates
+
+/// The app is installed from a git clone: an update is `git pull` + `build.sh`.
+final class Updater: ObservableObject {
+    enum State: Equatable { case unknown, checking, upToDate, available(Int), updating, failed(String) }
+    @Published var state = State.unknown
+    static let log = Paths.home.appendingPathComponent("Library/Logs/Shepit-update.log")
+    /// Called once per new version on origin (not on every daily check) with the number of new commits.
+    var onNewVersion: ((Int) -> Void)?
+
+    func check() {
+        state = .checking
+        run("git fetch -q && git rev-list --count HEAD..@{u} && git rev-parse @{u}") { ok, out in
+            let lines = out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            let behind = lines.first.flatMap { Int($0) } ?? 0
+            let upstream = lines.count > 1 ? lines[1] : ""
+            self.state = !ok ? .failed(String(localized: "could not check: \(String(out.suffix(200)))")) : behind > 0 ? .available(behind) : .upToDate
+            let notified = UserDefaults.standard.string(forKey: "notifiedUpdate")
+            if ok && Self.isNew(behind: behind, upstream: upstream, notified: notified) {
+                UserDefaults.standard.set(upstream, forKey: "notifiedUpdate")
+                self.onNewVersion?(behind)
+            }
+        }
+    }
+
+    /// Notify about an update only when origin has a version not notified yet.
+    static func isNew(behind: Int, upstream: String, notified: String?) -> Bool {
+        behind > 0 && !upstream.isEmpty && upstream != notified
+    }
+
+    /// install.sh, not just build.sh: a new version may need a new brew package or model. It skips
+    /// what is there, then build.sh quits this app and opens the new build; refused mid-recording.
+    /// Local edits in the clone (an agent fixing the install, say) make `git pull` stop with
+    /// "Aborting": checked first, so the window names the files instead.
+    func update() {
+        state = .updating
+        let script = """
+            changed="$(git status --porcelain --untracked-files=no | cut -c4- | tr '\\n' ' ')"
+            [ -z "$changed" ] || { echo "\(Self.localChanges) $changed"; exit 3; }
+            git pull --ff-only -q && ./install.sh
+            """
+        run(script) { ok, out in
+            if !ok { self.state = .failed(Self.failure(out)) }
+        }
+    }
+
+    static let localChanges = "local changes:"
+
+    /// What to show for a failed update: the files changed in the clone, else git's own error
+    /// line (the last line of a refused pull is a bare "Aborting"), else the last line.
+    static func failure(_ out: String) -> String {
+        let lines = out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        if let files = lines.first(where: { $0.hasPrefix(localChanges) })?.dropFirst(localChanges.count) {
+            let names = files.trimmingCharacters(in: .whitespaces)
+            return String(localized: "Changed by hand in the Shepit folder: \(names). The update would overwrite it: run git stash there, then Update.")
+        }
+        return lines.first { $0.hasPrefix("error:") || $0.hasPrefix("fatal:") } ?? lines.last(where: { !$0.isEmpty })
+            ?? String(localized: "see \(log.path)")
+    }
+
+    private func run(_ script: String, done: @escaping (Bool, String) -> Void) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = ["-c", script]
+        process.currentDirectoryURL = Paths.repo
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes -o ConnectTimeout=10"  // never hang on a prompt
+        process.environment = env
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        process.terminationHandler = { p in
+            let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            try? out.write(to: Self.log, atomically: true, encoding: .utf8)
+            DispatchQueue.main.async { done(p.terminationStatus == 0, out) }
+        }
+        do { try process.run() } catch { state = .failed("\(error)") }
+    }
+}
+
+// MARK: - Window
+
+struct SettingsView: View {
+    @ObservedObject var updater: Updater
+    @ObservedObject var history: History
+    @ObservedObject var models: ModelStore
+    let reprocess: (URL) -> Void
+    @AppStorage("settingsTab") private var tab = "general"
+    @AppStorage("whisperModel") private var whisperModel = WhisperModel.all[0].file
+
+    private static let tabs = [("general", String(localized: "General"), "gearshape"),
+                               ("history", String(localized: "History"), "clock.arrow.circlepath"),
+                               ("models", String(localized: "Models"), "cpu"), ("summary", String(localized: "Summary"), "text.quote"),
+                               ("advanced", String(localized: "Advanced"), "slider.horizontal.3"),
+                               ("about", String(localized: "About Shepit"), "info.circle")]
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: Binding<String?>(get: { tab }, set: { if let v = $0 { tab = v } })) {
+                ForEach(Self.tabs, id: \.0) { Label($0.1, systemImage: $0.2).tag($0.0) }
+            }
+            .navigationSplitViewColumnWidth(180)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            switch tab {
+            case "history": HistoryTab(history: history, reprocess: reprocess)
+            case "models": ModelsTab(store: models)
+            case "summary": SummaryTab()
+            case "advanced": AdvancedTab()
+            case "about": AboutTab(updater: updater)
+            default: GeneralTab()
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+        .frame(minWidth: 680, minHeight: 480)
+        .onAppear { if updater.state == .unknown { updater.check() } }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack {
+                Circle().fill(.green).frame(width: 7, height: 7)
+                Button(WhisperModel.selected().name) { tab = "models" }.buttonStyle(.plain)
+                Spacer()
+                if case .available = updater.state {
+                    Button("Update available") { tab = "about" }.buttonStyle(.link).foregroundStyle(.pink)
+                    Text("·")
+                }
+                Text(verbatim: "v\(Settings.version)")
+            }
+            .font(.callout).foregroundStyle(.secondary)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+        }
+        .background(.bar)
+    }
+}
+
+private func note(_ text: LocalizedStringKey) -> some View {
+    Text(text).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+}
+
+/// For a String that is already localized (String(localized:)); a literal takes the overload above.
+@_disfavoredOverload
+private func note(_ text: String) -> some View {
+    Text(verbatim: text).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+}
+
+private struct GeneralTab: View {
+    @AppStorage("autoStart") private var autoStart = true
+    @AppStorage("loginItem") private var loginItem = true
+    @AppStorage("callsDir") private var callsDir = Settings.callsDir().path
+    @AppStorage("language") private var language = Settings.defaultLanguage()
+    @AppStorage("micDevice") private var micDevice = ""
+
+    var body: some View {
+        Form {
+            Section("Recording") {
+                Picker("Microphone", selection: $micDevice) {
+                    Text("System default").tag("")
+                    ForEach(inputDevices(), id: \.uid) { Text($0.name).tag($0.uid) }
+                    if !micDevice.isEmpty && !inputDevices().contains(where: { $0.uid == micDevice }) {
+                        Text("The chosen one is not connected").tag(micDevice)
+                    }
+                }
+                note("Unless you choose, the macOS default is recorded: the AirPods when they are connected. A chosen one that is missing is replaced by the default.")
+                Toggle("Record calls automatically", isOn: $autoStart)
+                note("When Meet, Zoom, Telegram and the like hold the mic for 5 s. Stops after 30 s of silence once the call has released the mic.")
+                Toggle("Open at login", isOn: $loginItem)
+                    .onChange(of: loginItem) { Settings.setLoginItem(loginItem) }
+            }
+            Section("Calls") {
+                LabeledContent("Folder") {
+                    HStack {
+                        Text((callsDir as NSString).abbreviatingWithTildeInPath).truncationMode(.middle).lineLimit(1)
+                            .help(callsDir)
+                        Button("Change…", action: chooseFolder).fixedSize()
+                    }
+                }
+                Picker("Call language", selection: $language) {
+                    Text("Українська").tag("uk")
+                    Text("English").tag("en")
+                    Text("Polski").tag("pl")
+                    Text("Deutsch").tag("de")
+                    Text("Français").tag("fr")
+                    Text("Español").tag("es")
+                    Text("Italiano").tag("it")
+                    Text("Português").tag("pt")
+                    Text("Detect automatically").tag("auto")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { loginItem = SMAppService.mainApp.status == .enabled }
+    }
+
+    /// New calls go to the new folder; the old ones stay put, the glossary comes along.
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = URL(fileURLWithPath: callsDir)
+        panel.prompt = String(localized: "Choose")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let glossary = URL(fileURLWithPath: callsDir).appendingPathComponent("glossary.md")
+        try? FileManager.default.copyItem(at: glossary, to: url.appendingPathComponent("glossary.md"))
+        callsDir = url.path
+    }
+}
+
+private struct HistoryTab: View {
+    @ObservedObject var history: History
+    let reprocess: (URL) -> Void
+
+    var body: some View {
+        Group {
+            if history.calls.isEmpty {
+                Text("No recordings yet").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(history.calls) { row($0) }
+            }
+        }
+        .onAppear { history.reload() }
+    }
+
+    private func row(_ call: CallEntry) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(call.title).lineLimit(2)
+                Text(verbatim: [call.date?.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(uiLocale)),
+                      call.minutes.map { $0 < 1 ? String(localized: "<1 min") : String(localized: "\($0) min") },
+                      call.failed ? String(localized: "processing failed")
+                          : !call.hasTranscript ? String(localized: "processing, or not processed") : nil]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(call.failed ? .red : .secondary)
+            }
+            Spacer()
+            if call.failed || !call.hasTranscript {
+                Button("Process again") { reprocess(call.folder); history.reload() }
+            }
+            if call.hasSummary { open(call, "summary.md", "Summary") }
+            if call.hasTranscript { open(call, "transcript.txt", "Transcript") }
+            Button { NSWorkspace.shared.open(call.folder) } label: { Image(systemName: "folder") }
+                .help("Open the folder")
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func open(_ call: CallEntry, _ file: String, _ title: LocalizedStringKey) -> some View {
+        Button(title) { NSWorkspace.shared.open(call.folder.appendingPathComponent(file)) }
+    }
+}
+
+private struct SummaryTab: View {
+    @AppStorage("summary") private var summary = Settings.defaultSummary()
+    @AppStorage("summaryModel") private var model = "sonnet"
+    @AppStorage("summaryEffort") private var effort = "high"
+    @AppStorage("apiURL") private var apiURL = Settings.defaultAPIURL
+    @AppStorage("apiModel") private var apiModel = ""
+    @AppStorage("codexModel") private var codexModel = ""
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Who writes the summary", selection: $summary) {
+                    Text("Nobody — transcript only").tag("none")
+                    Text("Claude Code").tag("claude")
+                    Text("Codex").tag("codex")
+                    Text("API (OpenAI-compatible)").tag("api")
+                }
+            }
+            if summary == "claude" {
+                Section("Claude Code") {
+                    note(Settings.cliPath("claude").map { String(localized: "Found: \($0)") }
+                        ?? String(localized: "Claude Code not found: transcript only"))
+                    Picker("Model", selection: $model) {
+                        Text("Sonnet").tag("sonnet")
+                        Text("Opus").tag("opus")
+                        Text("Haiku").tag("haiku")
+                    }
+                    Picker("Depth", selection: $effort) {
+                        Text("Medium").tag("medium")
+                        Text("High").tag("high")
+                        Text("Maximum").tag("max")
+                    }
+                    note("30 min of a call on Sonnet: high takes ~1.5 min, medium 16 s but half the detail, maximum ~11 min.")
+                }
+            }
+            if summary == "codex" {
+                Section("Codex") {
+                    note(Settings.cliPath("codex").map { String(localized: "Found: \($0). It must be signed in: codex login.") }
+                        ?? String(localized: "Codex not found: install the ChatGPT app or brew install codex. Transcript only until then."))
+                    TextField("Model", text: $codexModel, prompt: Text("Codex default"))
+                    note("Empty: the model from the Codex settings. High depth.")
+                }
+            }
+            if summary == "api" {
+                Section("API") {
+                    TextField("Address", text: $apiURL)
+                    TextField("Model", text: $apiModel, prompt: Text("gpt-4.1-mini"))
+                    // no @State: it is a macro, and Command Line Tools have no SwiftUI macro plugin
+                    SecureField("Key", text: Binding(get: { Keychain.read() ?? "" }, set: { Keychain.save($0) }))
+                    note("OpenAI: https://api.openai.com/v1 · Claude: https://api.anthropic.com/v1 · Ollama: http://localhost:11434/v1 (no key). The key is kept in the Keychain.")
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct AdvancedTab: View {
+    @AppStorage("quietMinutes") private var quietMinutes = 15
+    @AppStorage("maxHours") private var maxHours = 3.0
+
+    var body: some View {
+        Form {
+            Section("Auto-stop") {
+                Picker("Stop when the call is silent for", selection: $quietMinutes) {
+                    ForEach([5, 10, 15, 20, 30, 45, 60], id: \.self) { Text("\($0) min").tag($0) }
+                }
+                note("A fallback for when the call app does not release the mic. The silence at the end is cut.")
+                Picker("Recording limit", selection: $maxHours) {
+                    ForEach([1.0, 2, 3, 4, 6, 8], id: \.self) { Text("\(Int($0)) h").tag($0) }
+                }
+            }
+            Section("Recognition") {
+                LabeledContent("Glossary") {
+                    Button("Open", action: openGlossary)
+                }
+                note("People and terms: the lower in the file, the more weight for Whisper. The whole file goes into the summary's context.")
+            }
+            Section("Code") {
+                LabeledContent("Repository") {
+                    HStack {
+                        // a clone made by an agent can sit deep (~/Documents/Codex/…): one line, cut in the middle
+                        Text((Paths.repo.path as NSString).abbreviatingWithTildeInPath)
+                            .lineLimit(1).truncationMode(.middle).help(Paths.repo.path)
+                        Button("Show") { NSWorkspace.shared.open(Paths.repo) }.fixedSize()
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func openGlossary() {
+        let url = Paths.calls.appendingPathComponent("glossary.md")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            try? FileManager.default.createDirectory(at: Paths.calls, withIntermediateDirectories: true)
+            try? String(localized: "# Glossary\n\n## Terms\n- \n\n## People\n- \n").write(to: url, atomically: true, encoding: .utf8)
+        }
+        NSWorkspace.shared.open(url)
+    }
+}
+
+private struct AboutTab: View {
+    @ObservedObject var updater: Updater
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Shepit").font(.title2.weight(.semibold))
+                    Text("Shepit («whisper» in Ukrainian) records calls, transcribes them on the Mac and writes a summary.").foregroundStyle(.secondary)
+                }
+                LabeledContent("Version", value: Settings.version)
+                LabeledContent("Recognition", value: "\(WhisperModel.selected().name) · VAD Silero · LocalVQE")
+            }
+            Section("Updates") {
+                HStack {
+                    if updater.state == .upToDate {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    }
+                    Text(status)
+                    Spacer()
+                    if case .available = updater.state {
+                        Button("Update") { updater.update() }
+                    } else {
+                        Button("Check") { updater.check() }
+                            .disabled(updater.state == .checking || updater.state == .updating)
+                    }
+                }
+                note("Installed from git: an update is git pull and ./install.sh (installs what is new and rebuilds). Checks by itself once a day. Never updates during a recording.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var status: String {
+        switch updater.state {
+        case .unknown: String(localized: "Not checked yet")
+        case .checking: String(localized: "Checking…")
+        case .upToDate: String(localized: "Latest version")
+        case .available(let n): String(localized: "Update available (\(n) new commits)")
+        case .updating: String(localized: "Updating… the app will restart")
+        case .failed(let why): why
+        }
+    }
+}
+
+private struct ModelsTab: View {
+    @ObservedObject var store: ModelStore
+    @AppStorage("whisperModel") private var selected = WhisperModel.all[0].file
+
+    var body: some View {
+        let _ = store.revision
+        Form {
+            Section {
+                ForEach(WhisperModel.all) { row($0) }
+            } footer: {
+                if let error = store.error { Text(error).foregroundStyle(.red) }
+            }
+            Section {
+                note("Models live in \((Paths.repo.path as NSString).abbreviatingWithTildeInPath)/models. A model applies from the next call; to redo an old one, delete its transcript.txt and press «Process again» in History.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func row(_ model: WhisperModel) -> some View {
+        let inUse = WhisperModel.selected().file == model.file
+        let size = ByteCountFormatter.string(fromByteCount: model.bytes, countStyle: .file)
+        return HStack {
+            Image(systemName: inUse ? "largecircle.fill.circle" : "circle")
+                .foregroundStyle(model.installed ? Color.accentColor : .secondary)
+                .onTapGesture { if model.installed { selected = model.file } }
+            VStack(alignment: .leading, spacing: 2) {
+                if inUse { Text("\(model.name) — in use") } else { Text(verbatim: model.name) }
+                Text(verbatim: "\(model.detail) \(size).").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let p = store.progress[model.file] {
+                ProgressView(value: p).frame(width: 110)
+                Button("Cancel") { store.cancel(model) }
+            } else if !model.installed {
+                Button("Download") { store.download(model) }
+            } else if !inUse {
+                Button("Use") { selected = model.file }
+                Button("Delete") { store.delete(model) }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}

@@ -1,0 +1,39 @@
+diff --git a/ggml/localvqe_api.cpp b/ggml/localvqe_api.cpp
+index 7feffba..e745193 100644
+--- a/ggml/localvqe_api.cpp
++++ b/ggml/localvqe_api.cpp
+@@ -771,6 +771,13 @@ LOCALVQE_API int localvqe_process_frame_s16(localvqe_ctx_t handle,
+     return 0;
+ }
+ 
++LOCALVQE_API void localvqe_set_prealign(localvqe_ctx_t handle, int enable) {
++    if (!handle) return;
++    auto* ctx = reinterpret_cast<localvqe_ctx*>(handle);
++    ctx->daf.enable_prealign = enable != 0;
++    if (!enable) ctx->daf.cur_shift = 0;
++}
++
+ LOCALVQE_API void localvqe_reset(localvqe_ctx_t handle) {
+     if (!handle) return;
+     auto* ctx = reinterpret_cast<localvqe_ctx*>(handle);
+diff --git a/ggml/localvqe_api.h b/ggml/localvqe_api.h
+index 841f050..06ecdf7 100644
+--- a/ggml/localvqe_api.h
++++ b/ggml/localvqe_api.h
+@@ -240,6 +240,16 @@ LOCALVQE_API int localvqe_process_frame_s16(localvqe_ctx_t ctx,
+  */
+ LOCALVQE_API void localvqe_reset(localvqe_ctx_t ctx);
+ 
++/**
++ * Turn the built-in reference delay search (online GCC-PHAT prealign) on
++ * (enable != 0, the default) or off. The search freezes its first confident
++ * estimate for the rest of the stream; off, the reference is used exactly as
++ * given (shift 0), for callers that align mic and reference themselves.
++ * Call after localvqe_new, before the first frame. With a GTCRN model the
++ * first streaming frame and localvqe_reset turn it back on.
++ */
++LOCALVQE_API void localvqe_set_prealign(localvqe_ctx_t ctx, int enable);
++
+ /**
+  * Configure the residual-echo noise gate.
+  *

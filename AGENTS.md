@@ -1,0 +1,139 @@
+# Shepit: notes for coding agents
+
+Shepit is a personal macOS menu-bar call recorder. It records the mic and the system audio (the
+call), transcribes them locally with Whisper, and has a summary written by Claude Code, Codex or
+any OpenAI-compatible API. Users read README.md (English) or README.uk.md (Ukrainian), keep both in step; this file is for
+agents (Claude Code reads it through CLAUDE.md, Codex reads it directly). Talk to the user in their language.
+
+## Install and run
+
+Needs: Apple Silicon, macOS 15+, Homebrew, Xcode Command Line Tools (no Xcode needed).
+
+| What | Command |
+|---|---|
+| First install, or anything changed | `./install.sh` (idempotent: brew `whisper.cpp uv jq`, Python 3.12 + numpy via uv, models with sha256, LocalVQE, app, `~/.local/bin/call`) |
+| Rebuild and relaunch the app only | `./build.sh` (refuses during a recording; `FORCE=1` overrides) |
+| Check permissions and both channels | `call --test` → must end in `test: PASS` |
+| Record by hand | `call [name]`, Ctrl+C stops; the processing log follows |
+| Stop / open settings from a script | `open -g "callrec://stop"`, `open -g "callrec://settings"` |
+| Re-run processing of a call | `./process-call.sh <call folder>` (resumes at the failed step) |
+
+Never run `build.sh`/`install.sh` or `pkill Shepit` while a recording is in progress: it kills the
+recording. A recording is in progress when `<calls>/<folder>/status` changed in the last 10 s.
+
+## Tests (run all before committing)
+
+```
+tests/test_pipeline.sh     # ~3 min; process-call.sh end to end with fake whisper/claude/curl
+tests/test_call.sh         # the `call` script against a fake app
+python3 tests/test_l10n.py   # every UI string has a Ukrainian translation, none is stale
+uv run --no-project --python 3.12 --with numpy python merge.py --selftest
+uv run --no-project --python 3.12 --with numpy python clean.py --selftest
+~/Applications/Shepit.app/Contents/MacOS/Shepit --selftest    # after build.sh; prints "selftest: OK"
+```
+
+To check the Swift code without touching the installed app, compile into a temp dir:
+`swiftc -O -target arm64-apple-macosx15.0 -o /tmp/shepit-check app/*.swift && /tmp/shepit-check --selftest`.
+A new behaviour gets a scenario in `tests/test_pipeline.sh` (shell) or a check in `app/Selftest.swift`.
+
+## Layout
+
+| Path | Role |
+|---|---|
+| `app/main.swift` | `AppDelegate`: menu, `callrec://` URLs (start, test, stop, settings), auto-start/auto-stop tick, update check timer |
+| `app/Recorder.swift` | one recording = segments `system-N.caf` + `mic-N.caf`; a new segment on any audio device change |
+| `app/MicCapture.swift` | mic via AVAudioEngine, device chosen in settings (`micDevice` UID) or system default |
+| `app/SystemAudioCapture.swift` | system audio via a Core Audio process tap + private aggregate device |
+| `app/Support.swift` | `Paths`, `CallWatch` (which app holds the mic, auto-stop countdown), `QuietCall`, browser tab check (AppleScript), input device list |
+| `app/Settings.swift` | `Settings` (UserDefaults → pipeline env), `Keychain`, `WhisperModel`/`ModelStore`, History, `Updater`, the SwiftUI settings window |
+| `app/Selftest.swift` | `Shepit --selftest` |
+| `app/Info.plist` | bundle name Shepit, usage strings (mic, system audio, Apple Events), localizations en + uk |
+| `app/uk.lproj/`, `app/en.lproj/` | UI translations; `build.sh` copies them into the bundle |
+| `build.sh` | `swiftc` → ad-hoc codesign → `~/Applications/Shepit.app`, writes repo path + commit into Info.plist |
+| `install.sh` | one-step setup on a new Mac; also what the in-app updater runs after `git pull --ff-only` |
+| `call` | CLI front: sends `callrec://` URLs, waits for `<calls>/.current`, tails the call's `log.txt` |
+| `process-call.sh` | the pipeline (below) |
+| `merge.py`, `clean.py` | segment merge to stereo; echo cancel (LocalVQE) and levelling |
+| `localvqe.sh`, `localvqe.patch` | build LocalVQE at a pinned commit into `models/` |
+| `fix-prompt.md` | system prompt of the transcript fix (step `fix`) |
+| `summary-prompt.md` | system prompt of the summary, English (front matter with `slug`); `process-call.sh` appends the summary language |
+| `models/`, `.build/` | downloads and build output, git-ignored, recreated by `install.sh` |
+
+## Pipeline (`process-call.sh <folder>`)
+
+Steps, each skipped when its output exists, so a re-run resumes: `migrate` (old v1 folders) →
+`audio` (CAF segments → `raw16k.wav` → `audio-raw.m4a`, stereo: left = me, right = others; CAFs are
+deleted only after the encode's duration is verified) → `clean` (`clean.py` → `audio.m4a`, `me16k.wav`,
+`others16k.wav`) → `transcript` (whisper-cli with VAD and a glossary prompt, two passes merged by
+time into `[hh:mm:ss] Я/Інші: …`, `Me/Others` with an English UI) → `fix` (the summary writer with
+`fix-prompt.md` and the whole glossary corrects misheard names and terms; Whisper's text stays as
+`transcript-raw.txt`; a fix that changes the line count, a time or a speaker, or drops over 10% of
+the words is thrown away with a `warning: fix:` line; a failed fix is not fatal; skipped once
+`summary.md` exists) → `summary` → `name` (folder renamed `<date-time>-<slug>`) → `done`.
+A failure logs `error: <step>` (the History tab shows it as failed) and notifies; the EXIT trap
+removes half-written files.
+
+Environment (the app sets it from its settings; by hand the defaults apply):
+`CALLS_DIR` (~/Calls), `CALLREC_LANG` (a Whisper code or auto; the app's default is the system
+language if offered, else auto; the summary is written in it), `CALLREC_UI_LANG` (uk | en, the transcript labels; default as the UI), `CALLREC_MODEL` (Whisper model path),
+`CALLREC_SUMMARY` (claude | codex | api | none), `CALLREC_SUMMARY_MODEL` / `_EFFORT` (Claude Code:
+sonnet / high), `CALLREC_CODEX_MODEL` (unset = Codex's default), `CALLREC_API_URL` / `_MODEL` / `_KEY`,
+test hooks `WHISPER_BIN`, `CLAUDE_BIN`, `CODEX_BIN`, `CALLREC_NO_NOTIFY`.
+
+Writers (summary and fix, `write_with`): `claude -p` (no tools, `--no-session-persistence`), `codex exec` (`--ephemeral`,
+read-only sandbox, `-o` file; its stderr echoes the transcript, so it never goes to `log.txt`), or
+`curl` to `/chat/completions`. The app finds the CLIs (`Settings.cliPath`: `~/.local/bin`,
+`/opt/homebrew/bin`, `/usr/local/bin`, then for codex any executable `codex` under
+`ChatGPT.app`/`Codex.app` `Contents/Resources`, whose layout changes between ChatGPT versions)
+and passes them as `CLAUDE_BIN` / `CODEX_BIN`; by hand the pipeline uses PATH. Until the user picks,
+the summary goes to Claude Code, else Codex, else none (`Settings.defaultSummary`). A failed writer
+logs its reason and fails the step. The settings window opens once on the first launch (`welcomed`).
+
+## State and logs
+
+- Call folders: `<calls>/<yyyy-MM-dd-HHmm>[-slug]/` with `audio.m4a`, `audio-raw.m4a`, `transcript.txt`, `transcript-raw.txt`,
+  `summary.md`, `log.txt` (recording + processing log, the first place to look).
+- `<calls>/.current`: `<folder>\n<request id>` of the latest recording (the app ↔ `call` handshake).
+- `<calls>/glossary.md`: names and terms; not in git, copied by hand between Macs.
+- Settings: `defaults read local.callrecorder` (keys: callsDir, language, summary, summaryModel,
+  summaryEffort, codexModel, welcomed, apiURL, apiModel, autoStart, loginItem, quietMinutes, maxHours, whisperModel,
+  micDevice, settingsTab). API key: Keychain service `local.callrecorder`, account `summary-api-key`.
+- Updater log: `~/Library/Logs/Shepit-update.log`. App errors: `log show --predicate 'process == "Shepit"' --last 10m`
+  (use `/usr/bin/log` in zsh).
+
+## UI languages
+
+English is the source language, Ukrainian the one translation (`app/uk.lproj/Localizable.strings`,
+`InfoPlist.strings` for the permission prompts). macOS picks the first of en/uk among the user's
+preferred languages (per app: System Settings → General → Language & Region → Applications), else
+English. A new UI string: write it in English in a SwiftUI literal (`Text("…")`, `Button("…")`,
+`note("…")`) or `String(localized: "…")`, add `"English" = "Українська";` to the table, run
+`tests/test_l10n.py`; an interpolation becomes `%@` (String) or `%lld` (Int) in the key. A string
+already localized goes to `Text(verbatim:)`. Log lines (`log.txt`) are not UI and stay as they are.
+The shell scripts (`install.sh`, `call`, notifications in `process-call.sh`) pick the language by
+the same rule and print with `t "українською" "in English"`. A new language: `<code>.lproj` with
+the same keys, add it to `CFBundleLocalizations`, and teach `t` in the scripts.
+
+## Rules and traps
+
+- Build with Command Line Tools only. SwiftUI `@State` does not compile here (its macro plugin
+  ships with Xcode): use `@AppStorage`, `ObservableObject` + `@Published`, or a manual `Binding`.
+- Keep the bundle id and signature identifier `local.callrecorder` (`build.sh`): macOS privacy
+  permissions (TCC) are tied to it and survive rebuilds only because of
+  `designated => identifier "local.callrecorder"`. Renaming it makes every Mac ask again.
+- The display name is Shepit; internal ids (`local.callrecorder`, `callrec://`, `CALLREC_*`,
+  `CallRecorderRepo`) keep the old name on purpose.
+- Secrets: the API key goes to curl on stdin (`-K -`), never in argv or logs. Never print it.
+- Only text leaves the Mac (transcript + glossary to the summary writer); `claude -p` and
+  `codex exec` keep no session files, so deleting a call folder deletes the call.
+- Releases: other Macs update from `origin/main` (daily check, `git rev-list HEAD..@{u}`). Work on
+  `main`; a push to `main` is a release, so run the tests first.
+- Ask the user before pushing; commits end with a `Co-Authored-By` line only.
+- On the Mac the work is done on, the installed app is built from this very clone, so Update never
+  offers anything (the clone is never behind origin) and the bundle stays at the commit it was built
+  from (`ShepitCommit` in its Info.plist). After a commit that touches `app/` or `build.sh`, run
+  `./build.sh` there, not during a recording. The pipeline and prompts need no rebuild: the app runs
+  `process-call.sh` from the clone.
+- On a Mac that only runs Shepit (installed from `origin/main`), do not edit tracked files to get
+  the install working: the in-app Update refuses to pull over local changes and names them. Report
+  the problem, or fix it in a commit on `main`.

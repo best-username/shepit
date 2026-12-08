@@ -1,0 +1,5 @@
+models/
+.build/
+.worktrees/
+__pycache__/
+docs/

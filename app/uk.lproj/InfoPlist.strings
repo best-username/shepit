@@ -1,0 +1,3 @@
+"NSMicrophoneUsageDescription" = "Shepit записує твій голос під час дзвінка.";
+"NSAppleEventsUsageDescription" = "Shepit дивиться адреси вкладок, лише коли Chrome чи Safari бере мікрофон: записує Meet, Teams і Zoom, а не ChatGPT чи диктування.";
+"NSAudioCaptureUsageDescription" = "Shepit записує звук дзвінка — голоси співрозмовників.";

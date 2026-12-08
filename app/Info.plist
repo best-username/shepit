@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>uk</string></array>
+  <key>CFBundleIdentifier</key><string>local.callrecorder</string>
+  <key>CFBundleName</key><string>Shepit</string>
+  <key>CFBundleExecutable</key><string>Shepit</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Shepit records your voice during a call.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Shepit looks at tab addresses only when Chrome or Safari takes the mic: it records Meet, Teams and Zoom, not ChatGPT or dictation.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Shepit records the call audio: the voices of the other people.</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>local.callrecorder</string>
+      <key>CFBundleURLSchemes</key><array><string>callrec</string></array>
+    </dict>
+  </array>
+</dict>
+</plist>
