@@ -19,7 +19,7 @@ Shepit записує співрозмовників і за замовчува�
 Mac на Apple Silicon, macOS 15+, [Homebrew](https://brew.sh).
 
 ```
-git clone https://github.com/best-username/shepit.git && cd shepit && ./install.sh
+git clone -b stable https://github.com/best-username/shepit.git && cd shepit && ./install.sh
 call --test
 ```
 
@@ -128,7 +128,7 @@ Shepit: System Settings → General → Language & Region → Applications → S
 ## Розробка
 
 Як влаштовано, як збирати й тестувати, де логи й пастки — у [AGENTS.md](AGENTS.md) (для агентів:
-Claude Code читає його через `CLAUDE.md`, Codex — напряму). Нова версія для інших Маків = пуш у `main`.
+Claude Code читає його через `CLAUDE.md`, Codex — напряму). Робота йде в `main`; встановлення стежать за `stable`, а реліз переносить її: `git push origin main:stable` і тег `vX.Y`.
 README є англійською (`README.md`) і українською (`README.uk.md`): зміни — в обох.
 
 ## Перевірки

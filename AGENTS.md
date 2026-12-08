@@ -127,14 +127,16 @@ the same keys, add it to `CFBundleLocalizations`, and teach `t` in the scripts.
 - Only text leaves the Mac (transcript + glossary to the summary writer); `claude -p` and
   `codex exec` keep no session files, so deleting a call folder deletes the call on the Mac (the
   summary service keeps what it was sent under its own terms).
-- Releases: other Macs update from `origin/main` (daily check, `git rev-list HEAD..@{u}`). Work on
-  `main`; a push to `main` is a release, so run the tests first.
+- Releases: installs track `stable` (cloned with `-b stable`; daily check `git rev-list HEAD..@{u}`).
+  Work on `main`; a release is `git push origin main:stable` plus a tag `vX.Y` (match
+  `CFBundleShortVersionString` in `app/Info.plist`), so run the tests before it. A push to `main`
+  alone reaches no one but clones still on `main`.
 - Ask the user before pushing; commits end with a `Co-Authored-By` line only.
 - On the Mac the work is done on, the installed app is built from this very clone, so Update never
   offers anything (the clone is never behind origin) and the bundle stays at the commit it was built
   from (`ShepitCommit` in its Info.plist). After a commit that touches `app/` or `build.sh`, run
   `./build.sh` there, not during a recording. The pipeline and prompts need no rebuild: the app runs
   `process-call.sh` from the clone.
-- On a Mac that only runs Shepit (installed from `origin/main`), do not edit tracked files to get
+- On a Mac that only runs Shepit (installed from `origin/stable`), do not edit tracked files to get
   the install working: the in-app Update refuses to pull over local changes and names them. Report
-  the problem, or fix it in a commit on `main`.
+  the problem, or fix it in a commit on `main` and release it.

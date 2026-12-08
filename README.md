@@ -20,7 +20,7 @@ menu → "Record calls automatically". Following the law where you and the other
 A Mac with Apple Silicon, macOS 15+, [Homebrew](https://brew.sh).
 
 ```
-git clone https://github.com/best-username/shepit.git && cd shepit && ./install.sh
+git clone -b stable https://github.com/best-username/shepit.git && cd shepit && ./install.sh
 call --test
 ```
 
@@ -135,8 +135,8 @@ the transcript labels («Я / Інші» or "Me / Others"); the summary follows 
 ## Development
 
 How it works, how to build and test, where the logs and the traps are: [AGENTS.md](AGENTS.md) (for
-coding agents: Claude Code reads it through `CLAUDE.md`, Codex directly). A new version for other
-Macs = a push to `main`. The README is in English (`README.md`) and Ukrainian (`README.uk.md`):
+coding agents: Claude Code reads it through `CLAUDE.md`, Codex directly). Work happens on `main`;
+installs track `stable`, and a release moves it: `git push origin main:stable` plus a tag `vX.Y`. The README is in English (`README.md`) and Ukrainian (`README.uk.md`):
 change both.
 
 ## Checks
