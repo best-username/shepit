@@ -125,7 +125,8 @@ the same keys, add it to `CFBundleLocalizations`, and teach `t` in the scripts.
   `CallRecorderRepo`) keep the old name on purpose.
 - Secrets: the API key goes to curl on stdin (`-K -`), never in argv or logs. Never print it.
 - Only text leaves the Mac (transcript + glossary to the summary writer); `claude -p` and
-  `codex exec` keep no session files, so deleting a call folder deletes the call.
+  `codex exec` keep no session files, so deleting a call folder deletes the call on the Mac (the
+  summary service keeps what it was sent under its own terms).
 - Releases: other Macs update from `origin/main` (daily check, `git rev-list HEAD..@{u}`). Work on
   `main`; a push to `main` is a release, so run the tests first.
 - Ask the user before pushing; commits end with a `Co-Authored-By` line only.

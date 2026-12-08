@@ -4,16 +4,23 @@ English · [українська](README.uk.md)
 
 *Shepit* ("whisper" in Ukrainian) records calls on a Mac: your microphone and the call audio,
 headphones included. It produces `audio.m4a`, `transcript.txt` and `summary.md` in
-`~/Calls/<date-time>-<name>/`. Whisper transcribes locally. Only the transcript text leaves the Mac,
-and only to whoever writes the summary (Claude Code, Codex or an API from the settings); without one
-the transcript is the result.
+`~/Calls/<date-time>-<name>/`. Whisper transcribes locally. The audio never leaves the Mac; the
+transcript and your glossary go only to whoever writes the summary (Claude Code, Codex or an API from
+the settings); without one nothing leaves and the transcript is the result.
+
+## Recording consent
+
+Shepit records the other people on the call, and by default it starts by itself when a call app
+takes the microphone. In many places recording a call needs everyone's consent (for example, some
+US states, Germany, the EU under GDPR). Tell people you are recording, or turn auto-recording off:
+menu → "Record calls automatically". Following the law where you and the others are is on you.
 
 ## Install
 
 A Mac with Apple Silicon, macOS 15+, [Homebrew](https://brew.sh).
 
 ```
-git clone git@github.com:best-username/shepit.git && cd shepit && ./install.sh
+git clone https://github.com/best-username/shepit.git && cd shepit && ./install.sh
 call --test
 ```
 
@@ -22,8 +29,7 @@ call --test
 `~/.local/bin`. A second run skips what is done. `call --test`: allow the microphone and system audio,
 repeat until `test: PASS`. If `call` is not found, add `~/.local/bin` to PATH (`install.sh` prints the
 line for `~/.zshrc` at the end) or run `~/.local/bin/call --test`. The glossary is not in git: copy
-`~/Calls/glossary.md` from another Mac, otherwise Whisper does not know your names and terms. A
-private repo needs an SSH key in GitHub on the new Mac: the app checks for updates with it too.
+`~/Calls/glossary.md` from another Mac, otherwise Whisper does not know your names and terms.
 The app adds itself to the login items (off in the menu) and opens its settings on the first launch.
 Until you pick, the summary is written by what is installed: [Claude Code](https://claude.com/claude-code),
 else Codex (including the one inside the ChatGPT app), else nobody: the transcript only; see Settings.
@@ -90,8 +96,10 @@ Claude Code unless you set `CALLS_DIR`, `CALLREC_LANG`, `CALLREC_SUMMARY` (`none
 | `summary.md` | the summary; slug in the front matter |
 | `log.txt` | what happened |
 
-There are no other copies (except what the API provider keeps, if it writes the summary): `claude -p`
-and `codex exec` keep no sessions, so deleting the folder deletes the call.
+Shepit keeps no other copies on the Mac: `claude -p` and `codex exec` leave no sessions, so deleting
+the folder deletes the call here. The transcript and glossary sent for the summary are kept by that
+service (Anthropic, OpenAI or your API provider) under its own terms; with a local model (Ollama, LM
+Studio) nothing leaves the Mac.
 
 ## Glossary
 
@@ -149,3 +157,11 @@ change both.
   mostly stays in that language, but Whisper often writes English terms in the middle of
   Ukrainian speech in Cyrillic, and sometimes translates a short English phrase. The summary spells
   the terms right and lists what it could not make out under "Not recognized".
+
+## Third-party
+
+- [LocalVQE](https://github.com/localai-org/LocalVQE) (Apache-2.0): echo removal. `localvqe.sh` builds
+  it from source at a pinned commit with `localvqe.patch`, which adds `localvqe_set_prealign`.
+- [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT) with the
+  [Whisper](https://github.com/openai/whisper) large-v3 models (MIT).
+- [Silero VAD](https://github.com/snakers4/silero-vad) (MIT).
