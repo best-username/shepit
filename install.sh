@@ -46,8 +46,9 @@ mkdir -p "$HOME/.local/bin"
 ln -sf "$HERE/call" "$HOME/.local/bin/call"
 
 say "$(t "Готово" "Done")"
-# The same places the app looks in (Settings.cliPath) and then passes to process-call.sh.
-cli() { for c in "$HOME/.local/bin/$1" "/opt/homebrew/bin/$1" "/usr/local/bin/$1"; do [ -x "$c" ] && { echo "$c"; return; }; done; }
+# The same places the app looks in (Settings.cliPath) and then passes to process-call.sh. Prints the
+# path, or nothing when not found; always exits 0, so a missing CLI does not end the script (set -e).
+cli() { for c in "$HOME/.local/bin/$1" "/opt/homebrew/bin/$1" "/usr/local/bin/$1"; do [ -x "$c" ] && { echo "$c"; return 0; }; done; return 0; }
 claude="$(cli claude)" codex="$(cli codex)"
 # The ChatGPT/Codex desktop app carries its own codex CLI somewhere under Resources (Settings.findCodex).
 [ -n "$codex" ] || codex="$(find /Applications/{ChatGPT,Codex}.app/Contents/Resources ~/Applications/{ChatGPT,Codex}.app/Contents/Resources \

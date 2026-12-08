@@ -141,7 +141,7 @@ change both.
 
 ## Checks
 
-`tests/test_pipeline.sh`, `tests/test_call.sh`, `python3 tests/test_l10n.py`,
+`tests/test_pipeline.sh`, `tests/test_call.sh`, `tests/test_install.sh`, `python3 tests/test_l10n.py`,
 `uv run --no-project --python 3.12 --with numpy python merge.py --selftest`,
 `~/Applications/Shepit.app/Contents/MacOS/Shepit --selftest`.
 

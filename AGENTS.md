@@ -26,6 +26,7 @@ recording. A recording is in progress when `<calls>/<folder>/status` changed in 
 ```
 tests/test_pipeline.sh     # ~3 min; process-call.sh end to end with fake whisper/claude/curl
 tests/test_call.sh         # the `call` script against a fake app
+tests/test_install.sh      # how install.sh ends: no CLI is not an error, a failed step is
 python3 tests/test_l10n.py   # every UI string has a Ukrainian translation, none is stale
 uv run --no-project --python 3.12 --with numpy python merge.py --selftest
 uv run --no-project --python 3.12 --with numpy python clean.py --selftest
