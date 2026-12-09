@@ -2,4 +2,5 @@ models/
 .build/
 .worktrees/
 __pycache__/
-docs/
+docs/*
+!docs/assets/

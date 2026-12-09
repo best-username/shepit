@@ -1,12 +1,55 @@
-# Shepit
+<h1 align="center">Shepit</h1>
 
-English · [українська](README.uk.md)
+<p align="center"><b>Your calls, transcribed on your Mac. The audio never leaves it.</b><br>
+No bot joins the call, no cloud recorder, no new subscription.</p>
 
-*Shepit* ("whisper" in Ukrainian) records calls on a Mac: your microphone and the call audio,
-headphones included. It produces `audio.m4a`, `transcript.txt` and `summary.md` in
-`~/Calls/<date-time>-<name>/`. Whisper transcribes locally. The audio never leaves the Mac; the
-transcript and your glossary go only to whoever writes the summary (Claude Code, Codex or an API from
-the settings); without one nothing leaves and the transcript is the result.
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS%2015+-Apple%20Silicon-2563EB" alt="macOS 15+ on Apple Silicon">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/best-username/shepit?color=555" alt="MIT license"></a>
+  <a href="https://github.com/best-username/shepit/tags"><img src="https://img.shields.io/github/v/tag/best-username/shepit?label=version&color=E4703E" alt="Latest version"></a>
+</p>
+
+<p align="center"><b><a href="#install">Install</a></b> · <a href="#use">Use</a> · <a href="#settings">Settings</a> · <a href="#what-is-in-a-call-folder">Privacy</a> · <a href="#known-limits">Limits</a><br>
+English · <a href="README.uk.md">українська</a></p>
+
+*Shepit* ("whisper" in Ukrainian) notices a call in Zoom, Meet, Teams, Slack or Telegram and records
+both sides: your microphone and the call audio, headphones included. Whisper transcribes it on the
+Mac. The summary is written by the Claude Code or Codex you already have (or any OpenAI-compatible
+API, a local one included): decisions, who does what, open questions, each with the time to listen
+to it again.
+
+<p align="center">
+  <img src="docs/assets/menu.png" width="300" alt="The Shepit menu in the menu bar">
+  <img src="docs/assets/settings.png" width="480" alt="Shepit settings, General tab">
+</p>
+
+| Record | Clean | Transcribe | Summarize |
+| --- | --- | --- | --- |
+| Starts by itself when a call app takes the microphone, stops when the call goes quiet. Menu bar or `call` in the terminal. | Removes the echo of your speakers from the microphone ([LocalVQE](https://github.com/localai-org/LocalVQE)), so you and the others are told apart. | Whisper large-v3 on the Mac, with your glossary of names and terms. `[hh:mm:ss] Me / Others`. | Fixes misheard names in the transcript, then writes `summary.md`. Without a writer the transcript is the result and nothing leaves the Mac. |
+
+Each call ends up in `~/Calls/<date-time>-<topic>/`: `audio.m4a`, `transcript.txt`, `summary.md`.
+A summary looks like this (a made-up call):
+
+```markdown
+# Mobile release 4.2
+
+## Summary
+The release moves from Thursday to Monday: the payment screen still crashes on iOS 17. QA gets the
+fix build on Friday; if the crash is gone, Monday's release stands.
+
+## Decisions
+- Release 4.2 moves to Monday [00:04:12]
+
+## Action items
+- I — build with the payment fix for QA (Friday) [00:06:40]
+- Olena — regression of payments on iOS 17 [00:07:15]
+
+## Open questions
+- Do we tell support about the delay before Monday?
+
+## Not recognized
+- "pay wall a" — probably "Paywall A", the experiment branch
+```
 
 ## Recording consent
 
