@@ -131,6 +131,14 @@ func runSelftest() {
     precondition(Updater.isNew(behind: 3, upstream: "def", notified: "abc"))
     precondition(!Updater.isNew(behind: 0, upstream: "abc", notified: nil))
     precondition(!Updater.isNew(behind: 2, upstream: "", notified: nil))
+    // The app counts from the commit it was built from, not from the clone: a pull whose install
+    // failed, or a clone moved by hand, still offers the update. A build commit gone from the
+    // history (rewritten) cannot be counted: one update is offered.
+    precondition(Updater.behind(head: 0, sinceBuild: 3) == 3)
+    precondition(Updater.behind(head: 2, sinceBuild: 2) == 2)
+    precondition(Updater.behind(head: 0, sinceBuild: 0) == 0)
+    precondition(Updater.behind(head: 0, sinceBuild: nil) == 1)
+    precondition(Updater.behind(head: 4, sinceBuild: nil) == 4)
 
     // The call language follows the system's first language when Whisper is offered it, else auto.
     precondition(Settings.defaultLanguage(["pl-PL", "en-US"]) == "pl" && Settings.defaultLanguage(["en"]) == "en")

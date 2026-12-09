@@ -282,10 +282,14 @@ final class Updater: ObservableObject {
 
     func check() {
         state = .checking
-        run("git fetch -q && git rev-list --count HEAD..@{u} && git rev-parse @{u}") { ok, out in
+        // The commit this app was built from (build.sh; "+" marks local edits). Unknown → "-".
+        let build = ((Bundle.main.object(forInfoDictionaryKey: "ShepitCommit") as? String) ?? "").filter(\.isHexDigit)
+        let sinceBuild = build.isEmpty ? "echo -" : "{ git rev-list --count \(build)..@{u} 2>/dev/null || echo -; }"
+        run("git fetch -q && git rev-list --count HEAD..@{u} && \(sinceBuild) && git rev-parse @{u}") { ok, out in
             let lines = out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-            let behind = lines.first.flatMap { Int($0) } ?? 0
-            let upstream = lines.count > 1 ? lines[1] : ""
+            let behind = Self.behind(head: lines.first.flatMap { Int($0) } ?? 0,
+                                     sinceBuild: lines.count > 1 ? Int(lines[1]) : nil)
+            let upstream = lines.count > 2 ? lines[2] : ""
             self.state = !ok ? .failed(String(localized: "could not check: \(String(out.suffix(200)))")) : behind > 0 ? .available(behind) : .upToDate
             let notified = UserDefaults.standard.string(forKey: "notifiedUpdate")
             if ok && Self.isNew(behind: behind, upstream: upstream, notified: notified) {
@@ -293,6 +297,13 @@ final class Updater: ObservableObject {
                 self.onNewVersion?(behind)
             }
         }
+    }
+
+    /// Commits the app lacks: counted from its build commit, since the clone may be ahead of the
+    /// app (a pull whose install failed). A build commit not in the history cannot be counted.
+    static func behind(head: Int, sinceBuild: Int?) -> Int {
+        guard let sinceBuild else { return max(head, 1) }  // ponytail: "1" is a guess, the count is unknowable
+        return max(head, sinceBuild)
     }
 
     /// Notify about an update only when origin has a version not notified yet.
