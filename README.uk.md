@@ -171,12 +171,13 @@ Shepit: System Settings → General → Language & Region → Applications → S
 ## Розробка
 
 Як влаштовано, як збирати й тестувати, де логи й пастки — у [AGENTS.md](AGENTS.md) (для агентів:
-Claude Code читає його через `CLAUDE.md`, Codex — напряму). Робота йде в `main`; встановлення стежать за `stable`, а реліз переносить її: `git push origin main:stable` і тег `vX.Y`.
+Claude Code читає його через `CLAUDE.md`, Codex — напряму). Зміни йдуть через pull request у `main`: [CONTRIBUTING.md](CONTRIBUTING.md); встановлення стежать за `stable`, а реліз переносить туди `main`: `git push origin main:stable` і тег `vX.Y`.
 README є англійською (`README.md`) і українською (`README.uk.md`): зміни — в обох.
 
 ## Перевірки
 
 `tests/test_pipeline.sh`, `tests/test_call.sh`, `tests/test_install.sh`, `python3 tests/test_l10n.py`, `uv run --no-project --python 3.12 --with numpy python merge.py --selftest`,
+`uv run --no-project --python 3.12 --with numpy python clean.py --selftest`,
 `~/Applications/Shepit.app/Contents/MacOS/Shepit --selftest`.
 
 ## Відомі обмеження

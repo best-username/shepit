@@ -178,7 +178,7 @@ the transcript labels («Я / Інші» or "Me / Others"); the summary follows 
 ## Development
 
 How it works, how to build and test, where the logs and the traps are: [AGENTS.md](AGENTS.md) (for
-coding agents: Claude Code reads it through `CLAUDE.md`, Codex directly). Work happens on `main`;
+coding agents: Claude Code reads it through `CLAUDE.md`, Codex directly). Changes go through pull requests into `main`: [CONTRIBUTING.md](CONTRIBUTING.md);
 installs track `stable`, and a release moves it: `git push origin main:stable` plus a tag `vX.Y`. The README is in English (`README.md`) and Ukrainian (`README.uk.md`):
 change both.
 
@@ -186,6 +186,7 @@ change both.
 
 `tests/test_pipeline.sh`, `tests/test_call.sh`, `tests/test_install.sh`, `python3 tests/test_l10n.py`,
 `uv run --no-project --python 3.12 --with numpy python merge.py --selftest`,
+`uv run --no-project --python 3.12 --with numpy python clean.py --selftest`,
 `~/Applications/Shepit.app/Contents/MacOS/Shepit --selftest`.
 
 ## Known limits
