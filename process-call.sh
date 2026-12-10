@@ -29,6 +29,8 @@ SUMMARY_MODEL="${CALLREC_SUMMARY_MODEL:-sonnet}"
 SUMMARY_EFFORT="${CALLREC_SUMMARY_EFFORT:-high}"
 MODEL="${CALLREC_MODEL:-$HERE/models/ggml-large-v3-turbo-q8_0.bin}"   # chosen in the settings (Моделі)
 VAD_MODEL="$HERE/models/ggml-silero-v5.1.2.bin"
+DIARIZE="${CALLREC_DIARIZE:-off}"           # on: the others told apart by voice, a language per turn; off: one track per channel
+SHERPA_ONNX=2.0.3                           # diarize.py's sherpa-onnx, pinned (install.sh fetches the same)
 STEP=start
 
 # Run by hand from a terminal: keep the output in the folder's log as well.
@@ -69,14 +71,45 @@ encode() {
   mv "$DIR/.tmp/encode.m4a" "$2"
 }
 clean() { uv run --quiet --no-project --python 3.12 --with numpy python "$HERE/clean.py" "$@"; }
+# tracks <wav> <me|others> [diarize.py options]: "<file> TAB <language>" per Whisper track. diarize.py
+# splits the channel into turns by voice (the others; the mic is one speaker) and glues each
+# language's turns into one speech-only track, with <file>.turns to map words back to their call
+# time and speaker. CALLREC_DIARIZE=off, or diarize.py failing, gives the whole channel as one track
+# in the language of the settings, as before.
+tracks() {
+  local wav="$1" who="$2"; shift 2
+  if [ "$DIARIZE" != off ] && CALLREC_MODEL="$MODEL" WHISPER_BIN="$WHISPER_BIN" uv run --quiet --no-project --python 3.12 --with numpy --with "sherpa-onnx==$SHERPA_ONNX" \
+      python "$HERE/diarize.py" "$wav" "$DIR/.tmp" "$who" --language "$LANGUAGE" "$@" > "$DIR/.tmp/$who.tracks"; then
+    cat "$DIR/.tmp/$who.tracks"
+  else
+    [ "$DIARIZE" = off ] || log "warning: diarize $who failed: one track, no speakers told apart" >&2
+    printf '%s\t%s\n' "$wav" "$LANGUAGE"
+  fi
+}
 TAB="$(printf '\t')"  # BSD sed takes no \t in a replacement
 # Whisper lines as "<start with ms><TAB>[hh:mm:ss] <label>: text"; the first field sorts two passes by time.
 # One word per line (<time> TAB <speaker> TAB <word>): with the glossary prompt Whisper glues
 # replies minutes apart into one segment stamped with the first one's time; words keep their own.
+# transcribe <wav> <label> [language]: the language of this track, else the setting.
 transcribe() {
-  "$WHISPER_BIN" -m "$MODEL" -l "$LANGUAGE" -np --prompt "$(glossary_prompt)" --carry-initial-prompt \
+  "$WHISPER_BIN" -m "$MODEL" -l "${3:-$LANGUAGE}" -np --prompt "$(glossary_prompt)" --carry-initial-prompt \
     --vad -vm "$VAD_MODEL" -ml 1 -sow -f "$1" \
     | sed -nE "s/^\[([0-9:]+\.[0-9]+) --> [^]]*\] +([^ ].*)\$/\1${TAB}$2${TAB}\2/p"
+}
+# place <track.wav> <me|others> <n>: Whisper's word times in a track → call times and speaker labels
+# through <track>.turns (start, end, speaker, offset in the track per turn): a word belongs to the
+# last turn starting in the track at or before it, and is clamped into that turn, as Whisper's times
+# drift. No turns file: the track is the whole channel, times stay, one speaker. Labels: Я / Інші
+# (one voice among the others) / Співрозмовник N, in English Me / Others / Speaker N.
+place() {
+  awk -F "$TAB" -v OFS="$TAB" -v tf="${1%.wav}.turns" -v who="$2" -v n="$3" \
+      -v me="$(t Я Me)" -v one="$(t Інші Others)" -v pre="$(t "Співрозмовник " "Speaker ")" '
+    BEGIN { while ((getline line < tf) > 0) { split(line, f, "\t"); m++; s[m] = f[1]; e[m] = f[2]; k[m] = f[3]; o[m] = f[4] } }
+    { split($1, a, ":"); t = a[1] * 3600 + a[2] * 60 + a[3]; spk = 1
+      if (m) { c = 1; for (i = 2; i <= m && o[i] <= t; i++) c = i
+               d = t - o[c]; if (d < 0) d = 0; if (d > e[c] - s[c]) d = e[c] - s[c]; t = s[c] + d; spk = k[c] }
+      $1 = sprintf("%02d:%02d:%06.3f", int(t / 3600), int(t / 60) % 60, t - int(t / 60) * 60)
+      $2 = who == "me" ? me : n <= 1 ? one : pre spk; print }'
 }
 # Words sorted by time → lines: a new line on a new speaker, a pause over 3 s, or at a sentence
 # end past 40 words. Word times are approximate: in cross-talk a short reply can land 1–3 s off.
@@ -220,10 +253,26 @@ if [ ! -f "$DIR/transcript.txt" ]; then
     clean "$DIR/.tmp/raw16k.wav" "$DIR"
     rm -f "$DIR/mix16k.wav"
   fi
-  transcribe "$DIR/others16k.wav" "$(t Інші Others)" > "$DIR/.tmp/others.txt"
-  transcribe "$DIR/me16k.wav" "$(t Я Me)" > "$DIR/.tmp/me.txt"
-  # stable sort: at the same time the others come first
-  LC_ALL=C sort -s -t "$TAB" -k1,1 "$DIR/.tmp/others.txt" "$DIR/.tmp/me.txt" | lines | fold_wedges > "$DIR/transcript.tmp"
+  # the number of people, when known (to redo a call whose voices were miscounted): <folder>/speakers
+  # or CALLREC_SPEAKERS; it counts everyone on the call, me included
+  people="$(tr -dc 0-9 2>/dev/null < "$DIR/speakers" || true)"; people="${people:-${CALLREC_SPEAKERS:-}}"
+  others=""; [ -z "$people" ] || [ "$people" -lt 2 ] || others=$((people - 1))
+  tracks "$DIR/others16k.wav" others ${others:+--speakers "$others"} \
+    ${CALLREC_SPEAKER_THRESHOLD:+--threshold "$CALLREC_SPEAKER_THRESHOLD"} > "$DIR/.tmp/others.list"
+  # the mic is one speaker: diarize.py only to guess the language of each turn
+if [ "$LANGUAGE" = auto ]; then tracks "$DIR/me16k.wav" me --speakers 1; else printf '%s\t%s\n' "$DIR/me16k.wav" "$LANGUAGE"; fi > "$DIR/.tmp/me.list"
+  n="$(cut -f1 "$DIR/.tmp/others.list" | while IFS= read -r f; do [ ! -f "${f%.wav}.turns" ] || cut -f3 "${f%.wav}.turns"; done \
+    | sort -u | awk 'END { print NR ? NR : 1 }')"
+  log "transcript: $n speaker(s) among the others; languages: $(cut -f2 "$DIR/.tmp/others.list" "$DIR/.tmp/me.list" | sort -u | tr '\n' ' ')"
+  : > "$DIR/.tmp/words.txt"
+  # the others first: at the same time they come first in the stable sort below
+  while IFS="$TAB" read -r f lang; do
+    transcribe "$f" - "$lang" | place "$f" others "$n" >> "$DIR/.tmp/words.txt"
+  done < "$DIR/.tmp/others.list"
+  while IFS="$TAB" read -r f lang; do
+    transcribe "$f" - "$lang" | place "$f" me "$n" >> "$DIR/.tmp/words.txt"
+  done < "$DIR/.tmp/me.list"
+  LC_ALL=C sort -s -t "$TAB" -k1,1 "$DIR/.tmp/words.txt" | lines | fold_wedges > "$DIR/transcript.tmp"
   mv "$DIR/transcript.tmp" "$DIR/transcript.txt"
   rm -rf "$DIR/me16k.wav" "$DIR/others16k.wav" "$DIR/.tmp" "$DIR/transcript-raw.txt"
 fi

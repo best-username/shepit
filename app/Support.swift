@@ -238,9 +238,12 @@ func browserTabURLs(_ name: String) -> (urls: [String]?, error: Int) {
     return ((0..<result.numberOfItems).compactMap { result.atIndex($0 + 1)?.stringValue }, 0)
 }
 
-/// Bundle id of a call app that is taking microphone input right now, or nil. Core Audio's
-/// process list (macOS 14+) needs no permission.
-func callAppUsingMic() -> String? {
+/// Bundle id of a call app that is taking microphone input right now, or nil.
+func callAppUsingMic() -> String? { callAppsUsingMic().first }
+
+/// Bundle ids of every call app taking microphone input right now. Core Audio's process list
+/// (macOS 14+) needs no permission.
+func callAppsUsingMic() -> [String] {
     func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
                                    mElement: kAudioObjectPropertyElementMain)
@@ -248,9 +251,10 @@ func callAppUsingMic() -> String? {
     let system = AudioObjectID(kAudioObjectSystemObject)
     var list = address(kAudioHardwarePropertyProcessObjectList)
     var size: UInt32 = 0
-    guard AudioObjectGetPropertyDataSize(system, &list, 0, nil, &size) == noErr else { return nil }
+    guard AudioObjectGetPropertyDataSize(system, &list, 0, nil, &size) == noErr else { return [] }
     var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-    guard AudioObjectGetPropertyData(system, &list, 0, nil, &size, &ids) == noErr else { return nil }
+    guard AudioObjectGetPropertyData(system, &list, 0, nil, &size, &ids) == noErr else { return [] }
+    var apps: [String] = []
     for id in ids {
         var running = address(kAudioProcessPropertyIsRunningInput)
         var value: UInt32 = 0
@@ -261,9 +265,9 @@ func callAppUsingMic() -> String? {
         var nameSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         guard AudioObjectGetPropertyData(id, &bundle, 0, nil, &nameSize, &name) == noErr,
               let id = name?.takeRetainedValue() as String? else { continue }
-        if callAppPrefixes.contains(where: { id.hasPrefix($0) }) { return id }
+        if callAppPrefixes.contains(where: { id.hasPrefix($0) }) { apps.append(id) }
     }
-    return nil
+    return apps
 }
 
 /// Decides, once a second, when a call app's microphone use starts or ends a recording.

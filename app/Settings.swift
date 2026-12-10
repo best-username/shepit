@@ -14,6 +14,13 @@ enum Settings {
             ?? Paths.home.appendingPathComponent("Calls")
     }
 
+    /// When a call app takes the mic: "auto" records by itself, "ask" asks "Record this call?" first,
+    /// "off" does nothing. Before this setting there was only the autoStart switch: off stays off.
+    static func recordMode(_ defaults: UserDefaults = .standard) -> String {
+        if let mode = defaults.string(forKey: "recordMode"), ["auto", "ask", "off"].contains(mode) { return mode }
+        return defaults.object(forKey: "autoStart") as? Bool == false ? "off" : "auto"
+    }
+
     /// The call languages of the settings window (Whisper codes), besides auto.
     static let callLanguages = ["uk", "en", "pl", "de", "fr", "es", "it", "pt"]
 
@@ -31,6 +38,7 @@ enum Settings {
         env["CALLS_DIR"] = callsDir(defaults).path
         env["CALLREC_LANG"] = defaults.string(forKey: "language") ?? defaultLanguage()
         env["CALLREC_MODEL"] = WhisperModel.selected(defaults).path.path
+        env["CALLREC_DIARIZE"] = defaults.bool(forKey: "diarize") ? "on" : "off"  // off by default
         let summary = defaults.string(forKey: "summary") ?? defaultSummary()
         // The settings find the CLIs (also inside the ChatGPT app); the pipeline uses the same ones.
         if let claude = cliPath("claude") { env["CLAUDE_BIN"] = claude }
@@ -431,11 +439,12 @@ private func note(_ text: String) -> some View {
 }
 
 private struct GeneralTab: View {
-    @AppStorage("autoStart") private var autoStart = true
+    @AppStorage("recordMode") private var recordMode = Settings.recordMode()
     @AppStorage("loginItem") private var loginItem = true
     @AppStorage("callsDir") private var callsDir = Settings.callsDir().path
     @AppStorage("language") private var language = Settings.defaultLanguage()
     @AppStorage("micDevice") private var micDevice = ""
+    @AppStorage("diarize") private var diarize = false
 
     var body: some View {
         Form {
@@ -448,8 +457,12 @@ private struct GeneralTab: View {
                     }
                 }
                 note("Unless you choose, the macOS default is recorded: the AirPods when they are connected. A chosen one that is missing is replaced by the default.")
-                Toggle("Record calls automatically", isOn: $autoStart)
-                note("When Meet, Zoom, Telegram and the like hold the mic for 5 s. Stops after 30 s of silence once the call has released the mic.")
+                Picker("When a call starts", selection: $recordMode) {
+                    Text("Record automatically").tag("auto")
+                    Text("Ask first").tag("ask")
+                    Text("Do nothing").tag("off")
+                }
+                note("A call starts when Meet, Zoom, Telegram and the like hold the mic for 5 s. Ask first: nothing is recorded until you answer \"Record this call?\". Stops after 30 s of silence once the call has released the mic.")
                 Toggle("Open at login", isOn: $loginItem)
                     .onChange(of: loginItem) { Settings.setLoginItem(loginItem) }
             }
@@ -472,6 +485,8 @@ private struct GeneralTab: View {
                     Text("Português").tag("pt")
                     Text("Detect automatically").tag("auto")
                 }
+                Toggle("Tell the speakers apart by voice", isOn: $diarize)
+                note("The others become Speaker 1, 2, … instead of one Others, each turn in its own language. Counted from the voices; when the count is wrong, put the number of people (you included) into a speakers file in the call's folder, delete its transcript.txt and summary.md and press «Process again» in History.")
             }
         }
         .formStyle(.grouped)

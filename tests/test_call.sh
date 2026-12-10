@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks `call` against a fake CallRecorder (a fake `open` first in PATH, HOME in a temp folder,
+# Checks `call` against a fake Shepit app (a fake `open` first in PATH, HOME in a temp folder,
 # so nothing is recorded): Ctrl+C stops the recording and `call` stays to print the summary,
 # also when Ctrl+C comes while the app is still launching.
 set -euo pipefail

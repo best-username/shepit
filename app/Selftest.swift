@@ -107,6 +107,9 @@ func runSelftest() {
     let key = { () -> String? in keyReads += 1; return "sk-test" }
     var env = Settings.pipelineEnvironment([:], settings, apiKey: key)
     precondition(env["CALLS_DIR"] == Paths.home.appendingPathComponent("Calls").path && env["CALLREC_LANG"] == Settings.defaultLanguage())
+    precondition(env["CALLREC_DIARIZE"] == "off")  // speakers by voice: off until turned on
+    settings.set(true, forKey: "diarize")
+    precondition(Settings.pipelineEnvironment([:], settings, apiKey: key)["CALLREC_DIARIZE"] == "on")
     precondition(env["CALLREC_SUMMARY"] == Settings.defaultSummary() && env["CALLREC_API_KEY"] == nil && keyReads == 0)
     // The Codex CLI inside ChatGPT.app, in its newest layout; a folder named codex does not count.
     let apps = base.appendingPathComponent("Applications")
@@ -139,6 +142,15 @@ func runSelftest() {
     precondition(Updater.behind(head: 0, sinceBuild: 0) == 0)
     precondition(Updater.behind(head: 0, sinceBuild: nil) == 1)
     precondition(Updater.behind(head: 4, sinceBuild: nil) == 4)
+
+    // What a call starts: the old autoStart switch carries over until a mode is chosen.
+    let modes = UserDefaults(suiteName: "shepit-selftest-mode")!
+    modes.removePersistentDomain(forName: "shepit-selftest-mode")
+    precondition(Settings.recordMode(modes) == "auto")
+    modes.set(false, forKey: "autoStart"); precondition(Settings.recordMode(modes) == "off")
+    modes.set("ask", forKey: "recordMode"); precondition(Settings.recordMode(modes) == "ask")
+    modes.set("bogus", forKey: "recordMode"); precondition(Settings.recordMode(modes) == "off")
+    modes.removePersistentDomain(forName: "shepit-selftest-mode")
 
     // The call language follows the system's first language when Whisper is offered it, else auto.
     precondition(Settings.defaultLanguage(["pl-PL", "en-US"]) == "pl" && Settings.defaultLanguage(["en"]) == "en")

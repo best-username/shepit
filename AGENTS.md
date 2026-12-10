@@ -30,6 +30,7 @@ tests/test_install.sh      # how install.sh ends: no CLI is not an error, a fail
 python3 tests/test_l10n.py   # every UI string has a Ukrainian translation, none is stale
 uv run --no-project --python 3.12 --with numpy python merge.py --selftest
 uv run --no-project --python 3.12 --with numpy python clean.py --selftest
+uv run --no-project --python 3.12 --with numpy --with sherpa-onnx==2.0.3 python diarize.py --selftest
 ~/Applications/Shepit.app/Contents/MacOS/Shepit --selftest    # after build.sh; prints "selftest: OK"
 ```
 
@@ -41,7 +42,7 @@ A new behaviour gets a scenario in `tests/test_pipeline.sh` (shell) or a check i
 
 | Path | Role |
 |---|---|
-| `app/main.swift` | `AppDelegate`: menu, `callrec://` URLs (start, test, stop, settings, calls), auto-start/auto-stop tick, update check timer |
+| `app/main.swift` | `AppDelegate`: menu, `callrec://` URLs (start, test, stop, settings, calls), auto-start/auto-stop tick (record mode auto / ask: "Record this call?" in `askToRecord` / off), update check timer |
 | `app/Recorder.swift` | one recording = segments `system-N.caf` + `mic-N.caf`; a new segment on any audio device change |
 | `app/MicCapture.swift` | mic via AVAudioEngine, device chosen in settings (`micDevice` UID) or system default |
 | `app/SystemAudioCapture.swift` | system audio via a Core Audio process tap + private aggregate device |
@@ -56,6 +57,7 @@ A new behaviour gets a scenario in `tests/test_pipeline.sh` (shell) or a check i
 | `call` | CLI front: sends `callrec://` URLs, waits for `<calls>/.current`, tails the call's `log.txt` |
 | `process-call.sh` | the pipeline (below) |
 | `merge.py`, `clean.py` | segment merge to stereo; echo cancel (LocalVQE) and levelling |
+| `diarize.py` | sherpa-onnx diarization of a channel + Whisper `-dl` language per turn (settled per speaker: short or unsure guesses take the speaker's main language) → one speech-only track per language with a `.turns` file (call start, end, speaker, offset in the track) |
 | `localvqe.sh`, `localvqe.patch` | build LocalVQE at a pinned commit into `models/` |
 | `fix-prompt.md` | system prompt of the transcript fix (step `fix`) |
 | `summary-prompt.md` | system prompt of the summary, English (front matter with `slug`); `process-call.sh` appends the summary language |
@@ -67,7 +69,14 @@ Steps, each skipped when its output exists, so a re-run resumes: `migrate` (old 
 `audio` (CAF segments → `raw16k.wav` → `audio-raw.m4a`, stereo: left = me, right = others; CAFs are
 deleted only after the encode's duration is verified) → `clean` (`clean.py` → `audio.m4a`, `me16k.wav`,
 `others16k.wav`) → `transcript` (whisper-cli with VAD and a glossary prompt, two passes merged by
-time into `[hh:mm:ss] Я/Інші: …`, `Me/Others` with an English UI) → `fix` (the summary writer with
+time into `[hh:mm:ss] Я/Інші: …`, `Me/Others` with an English UI; with `CALLREC_DIARIZE=on`
+(setting `diarize`, off by default) `diarize.py` splits the others by voice — the count from the
+voices (1.0 threshold, clusters under 15 s or 1.5% of the speech merged into the nearest voice;
+`<folder>/speakers` or `CALLREC_SPEAKERS`, people incl. me, forces it for a redo) — and, when the
+language is auto, the mic into turns, with Whisper's language per turn; Whisper runs once per
+language track (speech only), word times mapped back to call time and speaker through `.turns`,
+labels `Співрозмовник N` / `Speaker N` (`Інші` with one voice); a failed `diarize.py` gives one
+track per channel) → `fix` (the summary writer with
 `fix-prompt.md` and the whole glossary corrects misheard names and terms; Whisper's text stays as
 `transcript-raw.txt`; a fix that changes the line count, a time or a speaker, or drops over 10% of
 the words is thrown away with a `warning: fix:` line; a failed fix is not fatal; skipped once
@@ -78,7 +87,8 @@ removes half-written files.
 Environment (the app sets it from its settings; by hand the defaults apply):
 `CALLS_DIR` (~/Calls), `CALLREC_LANG` (a Whisper code or auto; the app's default is the system
 language if offered, else auto; the summary is written in it), `CALLREC_UI_LANG` (uk | en, the transcript labels; default as the UI), `CALLREC_MODEL` (Whisper model path),
-`CALLREC_SUMMARY` (claude | codex | api | none), `CALLREC_SUMMARY_MODEL` / `_EFFORT` (Claude Code:
+`CALLREC_SUMMARY` (claude | codex | api | none), `CALLREC_DIARIZE` (off | on), `CALLREC_SPEAKERS`,
+`CALLREC_SPEAKER_THRESHOLD`, `CALLREC_SUMMARY_MODEL` / `_EFFORT` (Claude Code:
 sonnet / high), `CALLREC_CODEX_MODEL` (unset = Codex's default), `CALLREC_API_URL` / `_MODEL` / `_KEY`,
 test hooks `WHISPER_BIN`, `CLAUDE_BIN`, `CODEX_BIN`, `CALLREC_NO_NOTIFY`.
 
@@ -98,7 +108,7 @@ logs its reason and fails the step. The settings window opens once on the first 
 - `<calls>/.current`: `<folder>\n<request id>` of the latest recording (the app ↔ `call` handshake).
 - `<calls>/glossary.md`: names and terms; not in git, copied by hand between Macs.
 - Settings: `defaults read local.callrecorder` (keys: callsDir, language, summary, summaryModel,
-  summaryEffort, codexModel, welcomed, apiURL, apiModel, autoStart, loginItem, quietMinutes, maxHours, whisperModel,
+  summaryEffort, codexModel, welcomed, apiURL, apiModel, recordMode (auto | ask | off; unset: autoStart false → off, else auto), diarize, loginItem, quietMinutes, maxHours, whisperModel,
   micDevice, settingsTab). API key: Keychain service `local.callrecorder`, account `summary-api-key`.
 - Updater log: `~/Library/Logs/Shepit-update.log`. App errors: `log show --predicate 'process == "Shepit"' --last 10m`
   (use `/usr/bin/log` in zsh).
@@ -129,10 +139,19 @@ the same keys, add it to `CFBundleLocalizations`, and teach `t` in the scripts.
 - Only text leaves the Mac (transcript + glossary to the summary writer); `claude -p` and
   `codex exec` keep no session files, so deleting a call folder deletes the call on the Mac (the
   summary service keeps what it was sent under its own terms).
+- Changes go through pull requests: one branch and one PR per feature or fix, squash-merged into
+  `main`. Work in a worktree (`git worktree add .worktrees/<name> -b <branch> origin/main`) and
+  keep the main clone on `main`: the installed app runs `process-call.sh` from the folder it was
+  built in (`build.sh` writes it into Info.plist), so a branch checked out there is what records
+  the next call. `./build.sh` in a worktree points the app at that worktree; that is fine for
+  testing an app change, but `models/` is not in git: link the main clone's
+  (`ln -s ../../models models` in the worktree) before processing a recording there. After the
+  merge, in the main clone: `git pull --ff-only`, then `./build.sh` again.
+- Plans and ideas are GitHub issues; a PR that closes one says `Closes #N`.
 - Releases: installs track `stable` (cloned with `-b stable`; daily check `git rev-list HEAD..@{u}`).
-  Work on `main`; a release is `git push origin main:stable` plus a tag `vX.Y` (match
-  `CFBundleShortVersionString` in `app/Info.plist`), so run the tests before it. A push to `main`
-  alone reaches no one but clones still on `main`.
+  A release (from a `main` pulled after the merge) is `git push origin main:stable` plus a tag `vX.Y` (match
+  `CFBundleShortVersionString` in `app/Info.plist`), so run the tests before it. A merge into
+  `main` alone reaches no one but clones still on `main`.
 - Ask the user before pushing; commits end with a `Co-Authored-By` line only.
 - Update counts from the commit the app was built from (`ShepitCommit` in its Info.plist, `+` =
   local edits) to the upstream, not from the clone: an app older than its clone (a pull whose
@@ -144,4 +163,4 @@ the same keys, add it to `CFBundleLocalizations`, and teach `t` in the scripts.
   from the clone.
 - On a Mac that only runs Shepit (installed from `origin/stable`), do not edit tracked files to get
   the install working: the in-app Update refuses to pull over local changes and names them. Report
-  the problem, or fix it in a commit on `main` and release it.
+  the problem, or fix it in a PR and release it.
