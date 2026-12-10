@@ -284,7 +284,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         appendLog(recorder.folder, "auto-start: \(callApp) тримає мікрофон" + (site.map { ", вкладка \($0)" } ?? ""))
                         notify(String(localized: "Recording started: a call in \(appName(callApp)). Stop it from the menu"))
                     }
-                case "ask": askToRecord(site: site)
+                case "ask":
+                    // Asked after this tick returns: a modal inside the timer's callback would hold
+                    // the timer, and with it the status line and auto-stop of a recording started meanwhile.
+                    asking = true
+                    let app = callApp
+                    DispatchQueue.main.async { [weak self] in self?.askToRecord(app: app, site: site) }
                 default: break
                 }
             }
@@ -343,32 +348,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Record mode "ask": a call app holds the mic, "Record this call?". Nothing is recorded before
-    /// Record. The window closes by itself after 2 min or when the call app lets the mic go; then, as
-    /// after Don't record, there is no new question until the call app lets the mic go.
-    private func askToRecord(site: String?) {
-        asking = true
+    /// Record. The window closes by itself after 2 min, when that app lets the mic go or when a
+    /// recording starts from the menu; then, as after Don't record, there is no new question until
+    /// the call app lets the mic go.
+    private func askToRecord(app: String, site: String?) {
         defer { asking = false }
         let alert = NSAlert()
         alert.messageText = String(localized: "Record this call?")
-        alert.informativeText = String(localized: "\(appName(callApp)) is using the microphone. Record the call?")
+        alert.informativeText = String(localized: "\(appName(app)) is using the microphone. Record the call?")
         alert.addButton(withTitle: String(localized: "Record"))
         alert.addButton(withTitle: String(localized: "Don't record"))
         alert.window.level = .floating
         NSApp.activate(ignoringOtherApps: true)
         let asked = Date()
-        let giveUp = Timer(timeInterval: 1, repeats: true) { _ in
-            if callAppUsingMic() == nil || Date().timeIntervalSince(asked) > 120 { NSApp.abortModal() }
+        let giveUp = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            if self?.recorder != nil || !callAppsUsingMic().contains(app) || Date().timeIntervalSince(asked) > 120 {
+                NSApp.abortModal()
+            }
         }
         RunLoop.main.add(giveUp, forMode: .modalPanel)
         let answer = alert.runModal()
         giveUp.invalidate()
+        if recorder != nil { return }
         guard answer == .alertFirstButtonReturn else {
             watch.stopped()  // holding the mic: wait for the call app to let it go before asking again
             return
         }
         start(name: nil, request: "", test: false)
         guard let recorder else { return }
-        appendLog(recorder.folder, "auto-start: \(callApp) тримає мікрофон" + (site.map { ", вкладка \($0)" } ?? "") + "; запис підтверджено")
+        appendLog(recorder.folder, "auto-start: \(app) тримає мікрофон" + (site.map { ", вкладка \($0)" } ?? "") + "; запис підтверджено")
     }
 
     /// For a browser on the mic: the host of an open call tab, or "" when there is none (ChatGPT voice
