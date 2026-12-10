@@ -107,6 +107,9 @@ func runSelftest() {
     let key = { () -> String? in keyReads += 1; return "sk-test" }
     var env = Settings.pipelineEnvironment([:], settings, apiKey: key)
     precondition(env["CALLS_DIR"] == Paths.home.appendingPathComponent("Calls").path && env["CALLREC_LANG"] == Settings.defaultLanguage())
+    precondition(env["CALLREC_DIARIZE"] == "off")  // speakers by voice: off until turned on
+    settings.set(true, forKey: "diarize")
+    precondition(Settings.pipelineEnvironment([:], settings, apiKey: key)["CALLREC_DIARIZE"] == "on")
     precondition(env["CALLREC_SUMMARY"] == Settings.defaultSummary() && env["CALLREC_API_KEY"] == nil && keyReads == 0)
     // The Codex CLI inside ChatGPT.app, in its newest layout; a folder named codex does not count.
     let apps = base.appendingPathComponent("Applications")

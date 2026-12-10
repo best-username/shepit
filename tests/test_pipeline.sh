@@ -6,7 +6,8 @@
 # crash inside clean, two-pass Я/Інші (Me/Others in English) transcript and its redo from audio-raw.m4a, no work files after an audio redo,
 # no Claude CLI, an empty transcript, the quiet tail cut after an auto-stop, summary off, API summary
 # and its failure, the language setting, Codex summary and its failure, English speaker labels, the LLM
-# fix of the transcript and its fallback.
+# fix of the transcript and its fallback, speakers told apart by voice with a language per turn
+# (off by default).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"
@@ -14,6 +15,8 @@ trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 export CALLS_DIR="$T/Calls" GLOSSARY="$T/glossary.md" CALLREC_LANG=uk CALLREC_UI_LANG=uk CALLREC_NO_NOTIFY=1
+# The scenarios below fake Whisper by file name: one track per channel, diarization off (the
+# default). Scenario 23 turns it on and runs diarize.py for real.
 export WHISPER_BIN="$T/fake-whisper" CLAUDE_BIN="$T/fake-claude"
 export FAKE_PROMPT_OUT="$T/prompt.txt" FAKE_CLAUDE_IN="$T/claude-in.txt"
 export CLAUDE_CODE_EFFORT_LEVEL=max   # what the app inherits when a Claude Code session started it
@@ -333,5 +336,51 @@ for mode in drop fail; do
   grep -q 'Інші: Привіт, обговорюємо' "$D/transcript.txt" && [ ! -e "$D/transcript-raw.txt" ] && [ ! -e "$D/transcript.fixed" ] \
     && [ -f "$D/summary.md" ] || fail "fix $mode: state"
 done
+
+# 23. Two voices on the call channel: diarize.py tells them apart (the number of people from the
+# folder's speakers file: 3 = me + 2), glues the speech of each language detected per turn into one
+# track, and the words come back at their call times with labels Співрозмовник 1 / 2. Real models;
+# Whisper fake: -dl answers "en"; a transcription says "w<speaker>" 0.2 s into every turn of its
+# track (read from the track's .turns), so the mapping back to call time and speaker is checked.
+cat > "$T/diar-whisper" <<'EOF2'
+#!/bin/bash
+dl=""; files=(); lang=""
+while [ $# -gt 0 ]; do case "$1" in -dl) dl=1 ;; -f) files+=("$2") ;; -l) lang="$2" ;; esac; shift; done
+if [ -n "$dl" ]; then
+  for f in "${files[@]}"; do echo "main: processing '$f' (1 samples)" >&2; echo "whisper_full_with_state: auto-detected language: en (p = 0.99)" >&2; done
+  exit 0
+fi
+echo "$lang $(basename "${files[0]}")" >> "$FAKE_TRACKS"
+turns="${files[0]%.wav}.turns"
+[ -f "$turns" ] || exit 0
+awk -F '\t' '{ t = $4 + 0.2; printf "[%02d:%02d:%06.3f --> 00:00:00.000]   w%s\n", int(t / 3600), int(t / 60) % 60, t - int(t / 60) * 60, $3 }' "$turns"
+EOF2
+chmod +x "$T/diar-whisper"
+say -v Fred -o "$T/fred.aiff" "Good morning, the build is green and the release can go out today."
+say -v Samantha -o "$T/samantha.aiff" "Thank you. Then I will tell the customers and update the release notes."
+for v in fred samantha; do afconvert -f WAVE -d LEI16@16000 -c 1 "$T/$v.aiff" "$T/$v.wav"; done
+uv run --quiet --no-project --python 3.12 python -c "
+import wave
+parts = [wave.open('$T/' + v + '.wav').readframes(10**9) for v in ('fred', 'samantha', 'fred', 'samantha')]
+gap = bytes(2 * 16000)
+call = gap + gap.join(parts) + gap
+for name, data in (('two', call), ('quiet', bytes(len(call)))):
+    with wave.open('$T/' + name + '.wav', 'wb') as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(data)
+"
+D="$CALLS_DIR/2026-10-16-0500"
+mkdir -p "$D"
+afconvert -f caff -d LEI16@48000 "$T/quiet.wav" "$D/mic-1.caf"
+afconvert -f caff -d LEI16@48000 "$T/two.wav" "$D/system-1.caf"
+echo 3 > "$D/speakers"
+FAKE_TRACKS="$T/tracks" WHISPER_BIN="$T/diar-whisper" CALLREC_DIARIZE=on CALLREC_LANG=auto CALLREC_SUMMARY=none \
+  "$HERE/process-call.sh" "$D" > "$T/run23.log" 2>&1 || { cat "$T/run23.log"; fail "diarization run"; }
+grep -q 'transcript: 2 speaker(s) among the others; languages: en' "$T/run23.log" || { cat "$T/run23.log"; fail "diarization: speakers"; }
+[ "$(sort "$T/tracks")" = "en others-en.wav" ] || fail "diarization: tracks $(cat "$T/tracks")"
+# the voices alternate: w1, w2, w1, w2, each at its own turn's call time (the first after 1 s of silence)
+[ "$(sed -E 's/^\[[0-9:]+\] //' "$D/transcript.txt" | tr '\n' ' ')" = "Співрозмовник 1: w1 Співрозмовник 2: w2 Співрозмовник 1: w1 Співрозмовник 2: w2 " ] \
+  || fail "diarization: transcript $(cat "$D/transcript.txt")"
+grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || fail "diarization: call times $(cat "$D/transcript.txt")"
+! ls "$D"/.tmp "$D"/*.wav >/dev/null 2>&1 || fail "diarization: work files left behind"
 
 echo "test_pipeline: OK"

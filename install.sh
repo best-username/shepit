@@ -21,6 +21,7 @@ for f in whisper.cpp uv jq; do brew list --formula "$f" >/dev/null 2>&1 || brew 
 
 say "$(t "Python для обробки (uv качає Python 3.12 і numpy один раз, тут, а не на першому дзвінку)" "Python for processing (uv fetches Python 3.12 and numpy once, here rather than on the first call)")"
 uv run --quiet --no-project --python 3.12 --with numpy python -c 'import numpy'
+uv run --quiet --no-project --python 3.12 --with numpy --with sherpa-onnx==2.0.3 python -c 'import sherpa_onnx'  # diarize.py; the same pin as process-call.sh
 
 say "$(t "Моделі розпізнавання (~900 МБ, один раз)" "Speech recognition models (~900 MB, once)")"
 mkdir -p "$M"
@@ -34,6 +35,15 @@ fetch ggml-large-v3-turbo-q8_0.bin https://huggingface.co/ggerganov/whisper.cpp/
   317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1
 fetch ggml-silero-v5.1.2.bin https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin \
   29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf
+
+say "$(t "Розрізнення співрозмовників за голосом (~30 МБ, один раз)" "Telling the speakers apart by voice (~30 MB, once)")"
+fetch sherpa-onnx-pyannote-segmentation-3-0.tar.bz2 \
+  https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2 \
+  24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488
+[ -f "$M/sherpa-onnx-pyannote-segmentation-3-0/model.onnx" ] || tar -xjf "$M/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2" -C "$M"
+fetch wespeaker_en_voxceleb_resnet34_LM.onnx \
+  https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx \
+  ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b
 
 say "$(t "LocalVQE (прибирає луну з динаміків)" "LocalVQE (removes the speaker echo)")"
 [ -f "$M/liblocalvqe.dylib" ] && [ -f "$M/localvqe-v1.4-aec-200K-f32.gguf" ] || "$HERE/localvqe.sh"

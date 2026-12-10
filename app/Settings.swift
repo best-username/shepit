@@ -31,6 +31,7 @@ enum Settings {
         env["CALLS_DIR"] = callsDir(defaults).path
         env["CALLREC_LANG"] = defaults.string(forKey: "language") ?? defaultLanguage()
         env["CALLREC_MODEL"] = WhisperModel.selected(defaults).path.path
+        env["CALLREC_DIARIZE"] = defaults.bool(forKey: "diarize") ? "on" : "off"  // off by default
         let summary = defaults.string(forKey: "summary") ?? defaultSummary()
         // The settings find the CLIs (also inside the ChatGPT app); the pipeline uses the same ones.
         if let claude = cliPath("claude") { env["CLAUDE_BIN"] = claude }
@@ -436,6 +437,7 @@ private struct GeneralTab: View {
     @AppStorage("callsDir") private var callsDir = Settings.callsDir().path
     @AppStorage("language") private var language = Settings.defaultLanguage()
     @AppStorage("micDevice") private var micDevice = ""
+    @AppStorage("diarize") private var diarize = false
 
     var body: some View {
         Form {
@@ -472,6 +474,8 @@ private struct GeneralTab: View {
                     Text("Português").tag("pt")
                     Text("Detect automatically").tag("auto")
                 }
+                Toggle("Tell the speakers apart by voice", isOn: $diarize)
+                note("The others become Speaker 1, 2, … instead of one Others, each turn in its own language. Counted from the voices; when the count is wrong, put the number of people (you included) into a speakers file in the call's folder and process it again.")
             }
         }
         .formStyle(.grouped)

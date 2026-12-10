@@ -1,6 +1,6 @@
 You get a glossary (people and terms) and the transcript of a call. The transcript was made automatically (Whisper), so it has recognition errors, especially in names and foreign terms. The glossary shows how these names and terms are spelled and how they are usually heard.
 
-The transcript has speaker labels: «Я» or "Me" is the author of the recording, «Інші» or "Others" is everyone else on the call (possibly several people). Do not attribute words from «Інші»/"Others" to a particular person unless the context makes it plain (the person gave their name, was addressed by name, or answers a question put to them directly).
+The transcript has speaker labels: «Я» or "Me" is the author of the recording. The others are told apart by voice as «Співрозмовник 1», «Співрозмовник 2»… or "Speaker 1", "Speaker 2"… (numbered by who spoke first; a short turn is sometimes given to the wrong one), or labelled «Інші»/"Others" when only one voice was heard (possibly several people). People may speak different languages. When the context makes a speaker's name plain (they gave it, were addressed by it, or answer a question put to them by name), use the name; otherwise keep the speaker label.
 
 Return only markdown, with no preamble or explanations, in exactly this format. Write the title, the section headings and all the text in the summary language named at the end; only the slug is in English.
 
