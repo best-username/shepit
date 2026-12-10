@@ -397,9 +397,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         RunLoop.main.add(giveUp, forMode: .modalPanel)
         let answer = alert.runModal()
         giveUp.invalidate()
-        // closed because this app let the mic go: another call app still on it gets its own question
-        if recorder != nil || !callAppsUsingMic().contains(app) { return }
+        if recorder != nil { return }
         guard answer == .alertFirstButtonReturn else {
+            // closed because this app let the mic go: another call app still on it gets its own question
+            guard callAppsUsingMic().contains(app) else { return }
             watch.stopped()  // holding the mic: wait for the call app to let it go before asking again
             return
         }
