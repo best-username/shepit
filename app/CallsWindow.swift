@@ -51,9 +51,13 @@ enum SummaryBlock: Equatable {
 final class CallPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var playing = false
     private var player: AVAudioPlayer?
+    private var url: URL?
 
+    /// The same file again (the list reloaded after another call was processed) keeps playing.
     func load(_ url: URL?) {
+        if url == self.url, player != nil { return }
         stop()
+        self.url = url
         player = url.flatMap { try? AVAudioPlayer(contentsOf: $0) }
         player?.delegate = self
     }
@@ -89,8 +93,10 @@ final class CallsModel: ObservableObject {
     @Published var query = ""
     @Published private(set) var lines: [TranscriptLine] = []
     @Published private(set) var summary: String?
-    /// Folders whose summary is being written right now.
-    @Published private(set) var writing: Set<URL> = []
+    /// Folders the pipeline is working on right now, after a call or on request: a second run on the
+    /// same folder would trip over the first one's files and its rename. Paths: a folder's URL may
+    /// or may not end in a slash.
+    @Published var processing: Set<String> = []
     /// Why the last requested summary was not written (the log's last error lines), per folder.
     @Published private(set) var failures: [URL: String] = [:]
     let player = CallPlayer()
@@ -108,13 +114,19 @@ final class CallsModel: ObservableObject {
         return q.isEmpty ? lines : lines.filter { $0.text.localizedCaseInsensitiveContains(q) || $0.speaker.localizedCaseInsensitiveContains(q) }
     }
 
-    /// Who writes a summary on request: the writer from Settings → Summary.
-    var writer: String { UserDefaults.standard.string(forKey: "summary") ?? Settings.defaultSummary() }
-
+    /// The selection survives its folder being renamed by the summary's slug: a rename keeps the
+    /// folder's file number.
     func reload() {
+        let id = selected.flatMap(fileNumber)
         calls = loadCalls(in: Paths.calls)
-        if let selected, calls.contains(where: { $0.folder == selected }) { load() } else { selected = calls.first?.folder }
+        if let selected, calls.contains(where: { $0.folder == selected }) {
+            load()
+        } else {
+            selected = (id.flatMap(call(numbered:)) ?? calls.first)?.folder
+        }
     }
+
+    private func call(numbered id: Int) -> CallEntry? { calls.first { fileNumber($0.folder) == id } }
 
     func load() {
         guard let folder = selected else { lines = []; summary = nil; player.load(nil); return }
@@ -124,25 +136,31 @@ final class CallsModel: ObservableObject {
         player.load(FileManager.default.fileExists(atPath: audio.path) ? audio : nil)
     }
 
-    /// Writes the summary of the selected call; `again` drops the one there first. An unnamed call
-    /// is renamed by the summary's slug, so the selection follows the folder.
+    /// Writes the summary of the selected call; `again` puts the one there aside, back again if no
+    /// new one comes. An unnamed call is renamed by the summary's slug, so the selection follows the folder.
     func makeSummary(again: Bool = false) {
-        guard let folder = selected, !writing.contains(folder) else { return }
-        if again { try? FileManager.default.removeItem(at: folder.appendingPathComponent("summary.md")) }
-        writing.insert(folder)
+        guard let folder = selected, !processing.contains(folder.path) else { return }
+        let fm = FileManager.default
+        let id = fileNumber(folder)
+        if again {
+            try? fm.removeItem(at: folder.appendingPathComponent("summary-prev.md"))
+            try? fm.moveItem(at: folder.appendingPathComponent("summary.md"), to: folder.appendingPathComponent("summary-prev.md"))
+        }
         failures[folder] = nil
         summarize(folder) { [weak self] in
             guard let self else { return }
-            self.writing.remove(folder)
             self.calls = loadCalls(in: Paths.calls)
-            let now = self.calls.first { $0.folder == folder }
-                ?? self.calls.first { $0.folder.lastPathComponent.hasPrefix(folder.lastPathComponent + "-") }
+            let now = self.calls.first { $0.folder == folder } ?? id.flatMap(self.call(numbered:))
+            let prev = (now?.folder ?? folder).appendingPathComponent("summary-prev.md")
             if let now, now.hasSummary {
+                try? fm.removeItem(at: prev)
                 if self.selected == folder || self.selected == now.folder {
                     self.view = "summary"
                     if self.selected == now.folder { self.load() } else { self.selected = now.folder }
                 }
             } else {
+                try? fm.moveItem(at: prev, to: prev.deletingLastPathComponent().appendingPathComponent("summary.md"))
+                self.calls = loadCalls(in: Paths.calls)
                 let log = (try? String(contentsOf: folder.appendingPathComponent("log.txt"), encoding: .utf8)) ?? ""
                 let reasons = log.split(separator: "\n").suffix(30).filter { $0.contains("summary") || $0.contains("error") }
                 self.failures[folder] = reasons.suffix(2).joined(separator: "\n")
@@ -150,6 +168,11 @@ final class CallsModel: ObservableObject {
             }
         }
     }
+}
+
+/// The folder's file number: a rename keeps it, so it finds a call renamed by its summary's slug.
+func fileNumber(_ url: URL) -> Int? {
+    (try? FileManager.default.attributesOfItem(atPath: url.path))?[.systemFileNumber] as? Int
 }
 
 /// Date · length · state of a call, for the lists.
@@ -192,6 +215,10 @@ private struct CallDetail: View {
     @ObservedObject var model: CallsModel
     @ObservedObject var player: CallPlayer
     let call: CallEntry
+    /// Who writes a summary on request, from Settings → Summary; observed, so a writer chosen there
+    /// shows here at once.
+    @AppStorage("summary") private var writerSetting: String?
+    private var writer: String { writerSetting ?? Settings.defaultSummary() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -260,6 +287,7 @@ private struct CallDetail: View {
                         writeButton(again: true)
                     }
                     .padding(.top, 16)
+                    failure
                 }
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -272,9 +300,7 @@ private struct CallDetail: View {
                     Text("The summary is written from the transcript; there is none yet.").foregroundStyle(.secondary)
                 } else {
                     writeButton(again: false)
-                    if let failure = model.failures[call.folder], !failure.isEmpty {
-                        Text(verbatim: failure).font(.caption.monospaced()).foregroundStyle(.red).textSelection(.enabled)
-                    }
+                    failure
                 }
             }
             .padding()
@@ -282,20 +308,27 @@ private struct CallDetail: View {
         }
     }
 
+    /// Why the last summary asked for here was not written.
+    @ViewBuilder private var failure: some View {
+        if let failure = model.failures[call.folder], !failure.isEmpty {
+            Text(verbatim: failure).font(.caption.monospaced()).foregroundStyle(.red).textSelection(.enabled)
+        }
+    }
+
     @ViewBuilder private func writeButton(again: Bool) -> some View {
-        if model.writing.contains(call.folder) {
+        if model.processing.contains(call.folder.path) {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text("Writing the summary: about 1.5 min per 30 min of a call").foregroundStyle(.secondary)
             }
-        } else if model.writer == "none" {
+        } else if writer == "none" {
             Text("Choose who writes the summary in Settings → Summary.").foregroundStyle(.secondary)
         } else {
             VStack(spacing: 4) {
                 Button(again ? String(localized: "Write again") : String(localized: "Make summary")) { model.makeSummary(again: again) }
                     .controlSize(again ? .small : .large)
                 if !again {
-                    Text(String(localized: "By \(writerName(model.writer)).")).font(.caption).foregroundStyle(.secondary)
+                    Text(String(localized: "By \(writerName(writer)).")).font(.caption).foregroundStyle(.secondary)
                 }
             }
         }

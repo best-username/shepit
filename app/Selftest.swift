@@ -174,6 +174,13 @@ func runSelftest() {
         && lines[0].text == "Час: 10:30, гаразд" && lines[1].seconds == 3600 && lines[1].speaker == "Я")
     precondition(SummaryBlock.parse("---\nslug: x\n---\n# Тема\n\n## Рішення\n- одне\nтекст")
         == [.title("Тема"), .heading("Рішення"), .bullet("одне"), .text("текст")])
+    // A call renamed by its summary's slug is found again by its folder's file number.
+    let unnamed = base.appendingPathComponent("2026-10-15-1432")
+    try! FileManager.default.createDirectory(at: unnamed, withIntermediateDirectories: true)
+    let number = fileNumber(unnamed)
+    let named = base.appendingPathComponent("2026-10-15-1432-alpha")
+    try! FileManager.default.moveItem(at: unnamed, to: named)
+    precondition(number != nil && fileNumber(named) == number)
 
     // Browsers: only a call open in a tab counts.
     for url in ["https://meet.google.com/abc-defg-hij", "https://meet.google.com/abc-defg-hij?authuser=1",

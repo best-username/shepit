@@ -11,7 +11,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var testing = false
     private var silenceChecked = false
     private var timer: Timer?
-    private var processing = 0
     private var quiet = QuietCall()
     private var watch = CallWatch()
     private var callApp = ""
@@ -258,14 +257,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         process.terminationHandler = { [weak self] _ in
             DispatchQueue.main.async {
-                self?.processing -= 1
+                self?.callsModel.processing.remove(folder.path)
                 self?.refresh()
                 if let done { done() } else if self?.callsWindow?.isVisible == true { self?.callsModel.reload() }
             }
         }
         do {
             try process.run()
-            processing += 1
+            callsModel.processing.insert(folder.path)
         } catch {
             appendLog(folder, "error: pipeline: \(error)")
             done?()
@@ -406,7 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             levelsItem.isHidden = false
         } else {
             button.title = ""
-            button.image = NSImage(systemSymbolName: processing > 0 ? "hourglass" : "mic",
+            button.image = NSImage(systemSymbolName: !callsModel.processing.isEmpty ? "hourglass" : "mic",
                                    accessibilityDescription: "Shepit")
             toggleItem.title = String(localized: "Start recording")
             levelsItem.isHidden = true
