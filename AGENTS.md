@@ -41,7 +41,7 @@ A new behaviour gets a scenario in `tests/test_pipeline.sh` (shell) or a check i
 
 | Path | Role |
 |---|---|
-| `app/main.swift` | `AppDelegate`: menu, `callrec://` URLs (start, test, stop, settings), auto-start/auto-stop tick, update check timer |
+| `app/main.swift` | `AppDelegate`: menu, `callrec://` URLs (start, test, stop, settings), auto-start/auto-stop tick (record mode auto / ask: "Record this call?" in `askToRecord` / off), update check timer |
 | `app/Recorder.swift` | one recording = segments `system-N.caf` + `mic-N.caf`; a new segment on any audio device change |
 | `app/MicCapture.swift` | mic via AVAudioEngine, device chosen in settings (`micDevice` UID) or system default |
 | `app/SystemAudioCapture.swift` | system audio via a Core Audio process tap + private aggregate device |
@@ -97,7 +97,7 @@ logs its reason and fails the step. The settings window opens once on the first 
 - `<calls>/.current`: `<folder>\n<request id>` of the latest recording (the app ↔ `call` handshake).
 - `<calls>/glossary.md`: names and terms; not in git, copied by hand between Macs.
 - Settings: `defaults read local.callrecorder` (keys: callsDir, language, summary, summaryModel,
-  summaryEffort, codexModel, welcomed, apiURL, apiModel, autoStart, loginItem, quietMinutes, maxHours, whisperModel,
+  summaryEffort, codexModel, welcomed, apiURL, apiModel, recordMode (auto | ask | off; unset: autoStart false → off, else auto), loginItem, quietMinutes, maxHours, whisperModel,
   micDevice, settingsTab). API key: Keychain service `local.callrecorder`, account `summary-api-key`.
 - Updater log: `~/Library/Logs/Shepit-update.log`. App errors: `log show --predicate 'process == "Shepit"' --last 10m`
   (use `/usr/bin/log` in zsh).

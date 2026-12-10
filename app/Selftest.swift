@@ -140,6 +140,15 @@ func runSelftest() {
     precondition(Updater.behind(head: 0, sinceBuild: nil) == 1)
     precondition(Updater.behind(head: 4, sinceBuild: nil) == 4)
 
+    // What a call starts: the old autoStart switch carries over until a mode is chosen.
+    let modes = UserDefaults(suiteName: "shepit-selftest-mode")!
+    modes.removePersistentDomain(forName: "shepit-selftest-mode")
+    precondition(Settings.recordMode(modes) == "auto")
+    modes.set(false, forKey: "autoStart"); precondition(Settings.recordMode(modes) == "off")
+    modes.set("ask", forKey: "recordMode"); precondition(Settings.recordMode(modes) == "ask")
+    modes.set("bogus", forKey: "recordMode"); precondition(Settings.recordMode(modes) == "off")
+    modes.removePersistentDomain(forName: "shepit-selftest-mode")
+
     // The call language follows the system's first language when Whisper is offered it, else auto.
     precondition(Settings.defaultLanguage(["pl-PL", "en-US"]) == "pl" && Settings.defaultLanguage(["en"]) == "en")
     precondition(Settings.defaultLanguage(["ja-JP", "uk-UA"]) == "auto" && Settings.defaultLanguage([]) == "auto")
