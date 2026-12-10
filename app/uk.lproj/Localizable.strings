@@ -119,3 +119,5 @@
 "%@ is using the microphone. Record the call?" = "%@ використовує мікрофон. Записати дзвінок?";
 "Record" = "Записати";
 "Don't record" = "Не записувати";
+"Tell the speakers apart by voice" = "Розрізняти співрозмовників за голосом";
+"The others become Speaker 1, 2, … instead of one Others, each turn in its own language. Counted from the voices; when the count is wrong, put the number of people (you included) into a speakers file in the call's folder, delete its transcript.txt and summary.md and press «Process again» in History." = "Замість одного «Інші» — Співрозмовник 1, 2, …, кожна репліка своєю мовою. Кількість — з голосів; якщо помилилось, запиши кількість людей (з тобою) у файл speakers у теці дзвінка, видали її transcript.txt і summary.md і натисни «Обробити ще раз» в Історії.";
