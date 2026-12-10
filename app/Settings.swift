@@ -527,11 +527,7 @@ private struct HistoryTab: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(call.title).lineLimit(2)
-                Text(verbatim: [call.date?.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(uiLocale)),
-                      call.minutes.map { $0 < 1 ? String(localized: "<1 min") : String(localized: "\($0) min") },
-                      call.failed ? String(localized: "processing failed")
-                          : !call.hasTranscript ? String(localized: "processing, or not processed") : nil]
-                    .compactMap { $0 }.joined(separator: " · "))
+                Text(verbatim: callCaption(call))
                     .font(.caption).foregroundStyle(call.failed ? .red : .secondary)
             }
             Spacer()

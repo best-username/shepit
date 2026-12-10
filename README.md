@@ -86,6 +86,9 @@ a recording: `build.sh` refuses.
 - `call` or `call weekly-sync` starts; Ctrl+C stops, then the processing and the summary show. A
   second Ctrl+C leaves `call`, and the processing goes on in the background.
 - Menu bar: "Start recording" / "Stop recording". A notification comes when the summary is ready.
+- Calls window (menu → Calls…, or `open -g callrec://calls`): every call on the left; on the
+  right its transcript (search, a click on a time plays the call from there) and its summary
+  (Make summary for a call without one, Write again).
 - Auto-recording: when Zoom, Teams, Slack, Telegram, FaceTime and the like hold the microphone for
   5 s, recording starts by itself (with a notification). Chrome and Safari only when a tab has a
   call open (Meet, Teams, Zoom on the web): ChatGPT voice or dictation is not recorded. For this

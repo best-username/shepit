@@ -179,6 +179,21 @@ func runSelftest() {
     try! "abc".write(to: abc, atomically: true, encoding: .utf8)
     precondition(sha256(of: abc) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 
+    // The Calls window: transcript lines with their time and speaker (a speaker with a number, a
+    // text with a colon), anything else skipped; a summary without its front matter.
+    let lines = TranscriptLine.parse("[00:01:05] Співрозмовник 2: Час: 10:30, гаразд\nnot a line\n[01:00:00] Я: так")
+    precondition(lines.count == 2 && lines[0].seconds == 65 && lines[0].speaker == "Співрозмовник 2"
+        && lines[0].text == "Час: 10:30, гаразд" && lines[1].seconds == 3600 && lines[1].speaker == "Я")
+    precondition(SummaryBlock.parse("---\nslug: x\n---\n# Тема\n\n## Рішення\n- одне\nтекст")
+        == [.title("Тема"), .heading("Рішення"), .bullet("одне"), .text("текст")])
+    // A call renamed by its summary's slug is found again by its folder's file number.
+    let unnamed = base.appendingPathComponent("2026-10-15-1432")
+    try! FileManager.default.createDirectory(at: unnamed, withIntermediateDirectories: true)
+    let number = fileNumber(unnamed)
+    let named = base.appendingPathComponent("2026-10-15-1432-alpha")
+    try! FileManager.default.moveItem(at: unnamed, to: named)
+    precondition(number != nil && fileNumber(named) == number)
+
     // Browsers: only a call open in a tab counts.
     for url in ["https://meet.google.com/abc-defg-hij", "https://meet.google.com/abc-defg-hij?authuser=1",
                 "https://teams.microsoft.com/v2/", "https://app.zoom.us/wc/123456789/join", "https://us05web.zoom.us/wc/1/start"] {

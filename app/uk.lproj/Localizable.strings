@@ -121,3 +121,16 @@
 "Don't record" = "Не записувати";
 "Tell the speakers apart by voice" = "Розрізняти співрозмовників за голосом";
 "The others become Speaker 1, 2, … instead of one Others, each turn in its own language. Counted from the voices; when the count is wrong, put the number of people (you included) into a speakers file in the call's folder, delete its transcript.txt and summary.md and press «Process again» in History." = "Замість одного «Інші» — Співрозмовник 1, 2, …, кожна репліка своєю мовою. Кількість — з голосів; якщо помилилось, запиши кількість людей (з тобою) у файл speakers у теці дзвінка, видали її transcript.txt і summary.md і натисни «Обробити ще раз» в Історії.";
+"By %@." = "Пише %@.";
+"Calls…" = "Дзвінки…";
+"Choose who writes the summary in Settings → Summary." = "Вибери, хто пише саммарі, у Налаштування → Саммарі.";
+"No summary yet" = "Саммарі ще немає";
+"Nobody spoke" = "Ніхто не говорив";
+"Play from here" = "Слухати звідси";
+"Play or pause the call" = "Слухати або пауза";
+"Search" = "Пошук";
+"The summary is written from the transcript; there is none yet." = "Саммарі пишеться з транскрипту, а його ще немає.";
+"View" = "Вигляд";
+"Writing the summary: about 1.5 min per 30 min of a call" = "Пишу саммарі: ~1,5 хв на 30 хв дзвінка";
+"Make summary" = "Зробити саммарі";
+"Write again" = "Написати заново";

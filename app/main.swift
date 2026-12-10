@@ -11,7 +11,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var testing = false
     private var silenceChecked = false
     private var timer: Timer?
-    private var processing = 0
     private var quiet = QuietCall()
     private var watch = CallWatch()
     private var callApp = ""
@@ -22,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// "When a call starts" and its three modes (Settings.recordMode), each item's representedObject.
     private let modeItem = NSMenuItem(title: String(localized: "When a call starts"), action: nil, keyEquivalent: "")
     private var settingsWindow: NSWindow?
+    private var callsWindow: NSWindow?
+    private lazy var callsModel = CallsModel { [weak self] folder, done in self?.runPipeline(folder, done: done) }
     private let updateItem = NSMenuItem(title: String(localized: "Shepit update available…"), action: #selector(AppDelegate.openUpdate), keyEquivalent: "")
     private var updateTimer: Timer?
     /// The "Record this call?" window is open: the tick does not ask again.
@@ -79,6 +80,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             UserDefaults.standard.set(true, forKey: "welcomed")
             DispatchQueue.main.async { self.openSettings() }
         }
+        let callsItem = NSMenuItem(title: String(localized: "Calls…"), action: #selector(AppDelegate.openCallsWindow), keyEquivalent: "l")
+        callsItem.target = self
+        menu.addItem(callsItem)
         let openItem = NSMenuItem(title: String(localized: "Open the calls folder"), action: #selector(AppDelegate.openCalls), keyEquivalent: "")
         openItem.target = self
         menu.addItem(openItem)
@@ -119,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "test": start(name: "callrec-test", request: request, test: true)
         case "stop": stop()
         case "settings": openSettings()
+        case "calls": openCallsWindow()
         default: NSLog("Shepit: unknown URL \(string)")
         }
     }
@@ -149,6 +154,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Calls with their transcripts and summaries.
+    @objc func openCallsWindow() {
+        if callsWindow == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: CallsView(model: callsModel)))
+            window.title = String(localized: "Calls")
+            window.styleMask.insert(.resizable)
+            window.setContentSize(NSSize(width: 980, height: 640))
+            window.setFrameAutosaveName("Calls")
+            window.isReleasedWhenClosed = false
+            window.center()
+            callsWindow = window
+        } else {
+            callsModel.reload()
+        }
+        NSApp.activate()
+        callsWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc func openCalls() {
@@ -230,7 +253,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             : "test: FAIL: " + String(localized: "\(problems.joined(separator: "; ")) — check the permission and the volume")
     }
 
-    private func runPipeline(_ folder: URL) {
+    /// `done` (a summary asked for in the Calls window) runs on the main queue at the end; without
+    /// it an open Calls window is reloaded.
+    private func runPipeline(_ folder: URL, done: (() -> Void)? = nil) {
         let process = Process()
         process.executableURL = Paths.pipeline
         process.arguments = [folder.path]
@@ -243,15 +268,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         process.terminationHandler = { [weak self] _ in
             DispatchQueue.main.async {
-                self?.processing -= 1
+                self?.callsModel.processing.remove(folder.path)
                 self?.refresh()
+                if let done { done() } else if self?.callsWindow?.isVisible == true { self?.callsModel.reload() }
             }
         }
         do {
             try process.run()
-            processing += 1
+            callsModel.processing.insert(folder.path)
         } catch {
             appendLog(folder, "error: pipeline: \(error)")
+            done?()
         }
         refresh()
     }
@@ -432,7 +459,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             levelsItem.isHidden = false
         } else {
             button.title = ""
-            button.image = NSImage(systemSymbolName: processing > 0 ? "hourglass" : "mic",
+            button.image = NSImage(systemSymbolName: !callsModel.processing.isEmpty ? "hourglass" : "mic",
                                    accessibilityDescription: "Shepit")
             toggleItem.title = String(localized: "Start recording")
             levelsItem.isHidden = true
