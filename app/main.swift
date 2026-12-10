@@ -21,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let loginItem = NSMenuItem(title: String(localized: "Open at login"), action: #selector(AppDelegate.toggleLogin), keyEquivalent: "")
     private let autoItem = NSMenuItem(title: String(localized: "Record calls automatically"), action: #selector(AppDelegate.toggleAuto), keyEquivalent: "")
     private var settingsWindow: NSWindow?
+    private var callsWindow: NSWindow?
+    private lazy var callsModel = CallsModel { [weak self] folder, done in self?.runPipeline(folder, done: done) }
     private let updateItem = NSMenuItem(title: String(localized: "Shepit update available…"), action: #selector(AppDelegate.openUpdate), keyEquivalent: "")
     private var updateTimer: Timer?
     private let updater = Updater()
@@ -68,6 +70,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             UserDefaults.standard.set(true, forKey: "welcomed")
             DispatchQueue.main.async { self.openSettings() }
         }
+        let callsItem = NSMenuItem(title: String(localized: "Calls…"), action: #selector(AppDelegate.openCallsWindow), keyEquivalent: "l")
+        callsItem.target = self
+        menu.addItem(callsItem)
         let openItem = NSMenuItem(title: String(localized: "Open the calls folder"), action: #selector(AppDelegate.openCalls), keyEquivalent: "")
         openItem.target = self
         menu.addItem(openItem)
@@ -108,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case "test": start(name: "callrec-test", request: request, test: true)
         case "stop": stop()
         case "settings": openSettings()
+        case "calls": openCallsWindow()
         default: NSLog("Shepit: unknown URL \(string)")
         }
     }
@@ -138,6 +144,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Calls with their transcripts and summaries.
+    @objc func openCallsWindow() {
+        if callsWindow == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: CallsView(model: callsModel)))
+            window.title = String(localized: "Calls")
+            window.styleMask.insert(.resizable)
+            window.setContentSize(NSSize(width: 980, height: 640))
+            window.setFrameAutosaveName("Calls")
+            window.isReleasedWhenClosed = false
+            window.center()
+            callsWindow = window
+        } else {
+            callsModel.reload()
+        }
+        NSApp.activate()
+        callsWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc func openCalls() {
@@ -219,7 +243,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             : "test: FAIL: " + String(localized: "\(problems.joined(separator: "; ")) — check the permission and the volume")
     }
 
-    private func runPipeline(_ folder: URL) {
+    /// `done` (a summary asked for in the Calls window) runs on the main queue at the end; without
+    /// it an open Calls window is reloaded.
+    private func runPipeline(_ folder: URL, done: (() -> Void)? = nil) {
         let process = Process()
         process.executableURL = Paths.pipeline
         process.arguments = [folder.path]
@@ -234,6 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async {
                 self?.processing -= 1
                 self?.refresh()
+                if let done { done() } else if self?.callsWindow?.isVisible == true { self?.callsModel.reload() }
             }
         }
         do {
@@ -241,6 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             processing += 1
         } catch {
             appendLog(folder, "error: pipeline: \(error)")
+            done?()
         }
         refresh()
     }

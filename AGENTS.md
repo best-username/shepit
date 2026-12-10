@@ -15,7 +15,7 @@ Needs: Apple Silicon, macOS 15+, Homebrew, Xcode Command Line Tools (no Xcode ne
 | Rebuild and relaunch the app only | `./build.sh` (refuses during a recording; `FORCE=1` overrides) |
 | Check permissions and both channels | `call --test` → must end in `test: PASS` |
 | Record by hand | `call [name]`, Ctrl+C stops; the processing log follows |
-| Stop / open settings from a script | `open -g "callrec://stop"`, `open -g "callrec://settings"` |
+| Stop / open settings or calls from a script | `open -g "callrec://stop"`, `open -g "callrec://settings"`, `open -g "callrec://calls"` |
 | Re-run processing of a call | `./process-call.sh <call folder>` (resumes at the failed step) |
 
 Never run `build.sh`/`install.sh` or `pkill Shepit` while a recording is in progress: it kills the
@@ -41,12 +41,13 @@ A new behaviour gets a scenario in `tests/test_pipeline.sh` (shell) or a check i
 
 | Path | Role |
 |---|---|
-| `app/main.swift` | `AppDelegate`: menu, `callrec://` URLs (start, test, stop, settings), auto-start/auto-stop tick, update check timer |
+| `app/main.swift` | `AppDelegate`: menu, `callrec://` URLs (start, test, stop, settings, calls), auto-start/auto-stop tick, update check timer |
 | `app/Recorder.swift` | one recording = segments `system-N.caf` + `mic-N.caf`; a new segment on any audio device change |
 | `app/MicCapture.swift` | mic via AVAudioEngine, device chosen in settings (`micDevice` UID) or system default |
 | `app/SystemAudioCapture.swift` | system audio via a Core Audio process tap + private aggregate device |
 | `app/Support.swift` | `Paths`, `CallWatch` (which app holds the mic, auto-stop countdown), `QuietCall`, browser tab check (AppleScript), input device list |
 | `app/Settings.swift` | `Settings` (UserDefaults → pipeline env), `Keychain`, `WhisperModel`/`ModelStore`, History, `Updater`, the SwiftUI settings window |
+| `app/CallsWindow.swift` | the Calls window (menu → Calls…): `CallsModel` (list, transcript lines, summary on request through `runPipeline`, follows the slug rename), `CallPlayer` (play from a transcript time), `TranscriptLine` / `SummaryBlock` parsers, `callCaption` |
 | `app/Selftest.swift` | `Shepit --selftest` |
 | `app/Info.plist` | bundle name Shepit, usage strings (mic, system audio, Apple Events), localizations en + uk |
 | `app/uk.lproj/`, `app/en.lproj/` | UI translations; `build.sh` copies them into the bundle |

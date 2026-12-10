@@ -112,3 +112,16 @@
 "Who writes the summary" = "Хто пише саммарі";
 "● recording %@   mic %@   call %@%@" = "● запис %@   мік %@   дзвінок %@%@";
 "Changed by hand in the Shepit folder: %@. The update would overwrite it: run git stash there, then Update." = "У теці Shepit змінено вручну: %@. Оновлення це затре: виконай там git stash, потім «Оновити».";
+"By %@." = "Пише %@.";
+"Calls…" = "Дзвінки…";
+"Choose who writes the summary in Settings → Summary." = "Вибери, хто пише саммарі, у Налаштування → Саммарі.";
+"No summary yet" = "Саммарі ще немає";
+"Nobody spoke" = "Ніхто не говорив";
+"Play from here" = "Слухати звідси";
+"Play or pause the call" = "Слухати або пауза";
+"Search" = "Пошук";
+"The summary is written from the transcript; there is none yet." = "Саммарі пишеться з транскрипту, а його ще немає.";
+"View" = "Вигляд";
+"Writing the summary: about 1.5 min per 30 min of a call" = "Пишу саммарі: ~1,5 хв на 30 хв дзвінка";
+"Make summary" = "Зробити саммарі";
+"Write again" = "Написати заново";
