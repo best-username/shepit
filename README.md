@@ -55,8 +55,8 @@ fix build on Friday; if the crash is gone, Monday's release stands.
 
 Shepit records the other people on the call, and by default it starts by itself when a call app
 takes the microphone. In many places recording a call needs everyone's consent (for example, some
-US states, Germany, the EU under GDPR). Tell people you are recording, or turn auto-recording off:
-menu → "Record calls automatically". Following the law where you and the others are is on you.
+US states, Germany, the EU under GDPR). Tell people you are recording, or have Shepit ask first:
+menu → "When a call starts" → "Ask first" (or "Do nothing"). Following the law where you and the others are is on you.
 
 ## Install
 
@@ -95,8 +95,10 @@ a recording: `build.sh` refuses.
   macOS asks once for permission to control the browser (Privacy & Security → Automation); without
   it, browser calls do not auto-start. Other browsers do not auto-start. When the call app has let
   go of the microphone and the call channel has been silent for 30 s, recording stops. A muted
-  microphone in a live call does not stop it: while the others are heard, it records. Off in the
-  menu: "Record calls automatically".
+  microphone in a live call does not stop it: while the others are heard, it records. Menu → "When a
+  call starts": "Record automatically" (the default), "Ask first" ("Record this call?"; nothing is
+  recorded before Record, and the question goes away by itself after 2 min or when the call ends),
+  or "Do nothing".
 - Without a name, the folder is named from the content of the call.
 - `call` run during a recording attaches to it.
 - A forgotten recording stops by itself when the call channel has been quiet for 15 min (under 20
@@ -119,8 +121,15 @@ Shepit (version and updates: `git pull` + `install.sh` in one button). The main 
 - **Call language** (by default the system language if it is on the list, else detected
   automatically): Ukrainian, English, Polish, German, French, Spanish, Italian, Portuguese or "Detect
   automatically" (Whisper detects the language separately for you and for the others from the first
-  30 s). Whisper knows ~100 languages; for others: `defaults write local.callrecorder language <code>`.
-  The summary is written in this language.
+  30 s; with speakers told apart, for every turn). Whisper knows ~100 languages; for others:
+  `defaults write local.callrecorder language <code>`. The summary is written in this language.
+- **Tell the speakers apart by voice** (off by default): the others become Speaker 1, 2, … instead
+  of one "Others", counted from their voices (locally, with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)).
+  With "Detect automatically" every turn gets its own language, so people speaking different
+  languages, or one person switching, are each recognized in theirs. When the count is off, redo
+  the transcript with the number of people, you included:
+  `echo 4 > <folder>/speakers; rm -f <folder>/transcript.txt <folder>/summary.md; CALLREC_DIARIZE=on ./process-call.sh <folder>`
+  (or, after the `rm`, «Process again» in History).
 - **Who writes the summary**: nobody (transcript only), Claude Code, Codex (inside the ChatGPT app for
   Mac, or `brew install codex` and `codex login` with your ChatGPT account; the model comes from
   Codex's settings or is entered here), or any OpenAI-compatible API: OpenAI, Claude
@@ -132,6 +141,8 @@ Shepit (version and updates: `git pull` + `install.sh` in one button). The main 
 `process-call.sh` run by hand does not see the settings: it uses `~/Calls`, language detection and
 Claude Code unless you set `CALLS_DIR`, `CALLREC_LANG`, `CALLREC_SUMMARY` (`none` / `claude` / `codex`
 + `CALLREC_CODEX_MODEL` / `api` + `CALLREC_API_URL`, `CALLREC_API_MODEL`, `CALLREC_API_KEY`).
+Speakers: `CALLREC_DIARIZE=on`, `CALLREC_SPEAKERS` (people on the call, you included),
+`CALLREC_SPEAKER_THRESHOLD` (default 1.0; smaller = more speakers).
 
 ## What is in a call folder
 
@@ -139,7 +150,7 @@ Claude Code unless you set `CALLS_DIR`, `CALLREC_LANG`, `CALLREC_SUMMARY` (`none
 |---|---|
 | `audio.m4a` | the call, echo removed |
 | `audio-raw.m4a` | stereo as recorded: you on the left, the others on the right |
-| `transcript.txt` | `[hh:mm:ss] Me/Others: text`, names and terms fixed by the summary writer with the glossary |
+| `transcript.txt` | `[hh:mm:ss] Me/Others: text` (`Me/Speaker 1/Speaker 2…` with speakers told apart), names and terms fixed by the summary writer with the glossary |
 | `transcript-raw.txt` | the transcript as Whisper wrote it (only when the fix was applied) |
 | `summary.md` | the summary; slug in the front matter |
 | `log.txt` | what happened |
@@ -183,7 +194,7 @@ the transcript labels («Я / Інші» or "Me / Others"); the summary follows 
 ## Development
 
 How it works, how to build and test, where the logs and the traps are: [AGENTS.md](AGENTS.md) (for
-coding agents: Claude Code reads it through `CLAUDE.md`, Codex directly). Work happens on `main`;
+coding agents: Claude Code reads it through `CLAUDE.md`, Codex directly). Changes go through pull requests into `main`: [CONTRIBUTING.md](CONTRIBUTING.md);
 installs track `stable`, and a release moves it: `git push origin main:stable` plus a tag `vX.Y`. The README is in English (`README.md`) and Ukrainian (`README.uk.md`):
 change both.
 
@@ -191,17 +202,21 @@ change both.
 
 `tests/test_pipeline.sh`, `tests/test_call.sh`, `tests/test_install.sh`, `python3 tests/test_l10n.py`,
 `uv run --no-project --python 3.12 --with numpy python merge.py --selftest`,
+`uv run --no-project --python 3.12 --with numpy python clean.py --selftest`,
 `~/Applications/Shepit.app/Contents/MacOS/Shepit --selftest`.
 
 ## Known limits
 
 - LocalVQE removes the echo from the speakers; when people talk at once, bits of the others'
   phrases sometimes leak into "Me".
-- The labels are only "Me / Others"; who exactly among the others is not told apart.
+- Without "Tell the speakers apart by voice" the labels are only "Me / Others". With it the others
+  are told apart, not named: "Speaker 1" is whoever spoke first, and Speaker 2 today is not
+  necessarily Speaker 2 tomorrow. Short turns and similar voices are sometimes given to the wrong
+  speaker; two people at one laptop are one voice, and people in the room with you are all "Me".
 - Shepit records the microphone from its settings (the system one by default), not the one picked
   in Meet: if Meet uses another, pick it in Shepit too.
 - The microphone records everything around, not only the call.
-- Recognition uses one language from the settings for the whole call. A call in another language
+- Recognition uses one language for the whole call (per turn only with speakers told apart). A call in another language
   mostly stays in that language, but Whisper often writes English terms in the middle of
   Ukrainian speech in Cyrillic, and sometimes translates a short English phrase. The summary spells
   the terms right and lists what it could not make out under "Not recognized".
@@ -213,3 +228,6 @@ change both.
 - [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT) with the
   [Whisper](https://github.com/openai/whisper) large-v3 models (MIT).
 - [Silero VAD](https://github.com/snakers4/silero-vad) (MIT).
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0) with the
+  [pyannote segmentation 3.0](https://huggingface.co/pyannote/segmentation-3.0) (MIT) and
+  [WeSpeaker](https://github.com/wenet-e2e/wespeaker) ResNet34 (Apache-2.0) models: telling the speakers apart.

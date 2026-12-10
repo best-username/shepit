@@ -15,7 +15,9 @@ sed -e "s#\"/opt/homebrew/bin/\$1\"#\"$HB/\$1\"#" -e "s#\"/usr/local/bin/\$1\"#\
   -e "s# /Applications/# $APPS/#" "$HERE/install.sh" > "$R/install.sh"
 for p in "$HB" "$UL" "$APPS"; do grep -q "$p" "$R/install.sh" || { echo "FAIL: $p not substituted" >&2; exit 1; }; done
 chmod +x "$R/install.sh"
-touch "$R/call" "$R/models/liblocalvqe.dylib" "$R/models/localvqe-v1.4-aec-200K-f32.gguf"
+mkdir -p "$R/models/sherpa-onnx-pyannote-segmentation-3-0"
+touch "$R/call" "$R/models/liblocalvqe.dylib" "$R/models/localvqe-v1.4-aec-200K-f32.gguf" \
+  "$R/models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
 printf '#!/bin/sh\nexit "${FAKE_BUILD_RC:-0}"\n' > "$R/build.sh"
 printf '#!/bin/sh\nexit "${FAKE_BREW_RC:-0}"\n' > "$T/bin/brew"
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/uv"
