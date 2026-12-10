@@ -128,7 +128,7 @@ Shepit (version and updates: `git pull` + `install.sh` in one button). The main 
   With "Detect automatically" every turn gets its own language, so people speaking different
   languages, or one person switching, are each recognized in theirs. When the count is off, redo
   the transcript with the number of people, you included:
-  `echo 4 > <folder>/speakers; rm -f <folder>/transcript.txt <folder>/summary.md; CALLREC_DIARIZE=on ./process-call.sh <folder>`
+  `echo 4 > <folder>/speakers; rm -f <folder>/transcript.txt <folder>/summary.md; CALLREC_DIARIZE=on <repo>/process-call.sh <folder>`
   (or, after the `rm`, «Process again» in History).
 - **Who writes the summary**: nobody (transcript only), Claude Code, Codex (inside the ChatGPT app for
   Mac, or `brew install codex` and `codex login` with your ChatGPT account; the model comes from

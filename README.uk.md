@@ -121,7 +121,7 @@ call --test
   Співрозмовник 1, 2, …, кількість — з голосів (локально, [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)).
   З «визначати автоматично» кожна репліка отримує свою мову, тож люди, що говорять різними мовами,
   чи хтось, хто перемикається, розпізнаються кожен своєю. Якщо кількість не та, переробити транскрипт
-  з кількістю людей (з тобою): `echo 4 > <тека>/speakers; rm -f <тека>/transcript.txt <тека>/summary.md; CALLREC_DIARIZE=on ./process-call.sh <тека>`
+  з кількістю людей (з тобою): `echo 4 > <тека>/speakers; rm -f <тека>/transcript.txt <тека>/summary.md; CALLREC_DIARIZE=on <репо>/process-call.sh <тека>`
   (або, після `rm`, «Обробити ще раз» в Історії).
 - **Хто пише саммарі**: ніхто (лише транскрипт), Claude Code, Codex (вбудований у застосунок
   ChatGPT для Mac, або `brew install codex` і `codex login` під своїм акаунтом ChatGPT; модель — з налаштувань Codex або вписана тут), або будь-який OpenAI-сумісний API —
