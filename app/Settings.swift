@@ -554,7 +554,7 @@ private struct SummaryTab: View {
                     Text("API (OpenAI-compatible)").tag("api")
                 }
                 Toggle("Write a summary after every call", isOn: $summaryAuto)
-                note("Off: after a call only the transcript is made, and no tokens are spent. A summary is written when you ask for it: menu → Calls…, Make summary.")
+                note("Off: after a call only the transcript is made, without the fix of names and terms either, and no tokens are spent. A summary is written when you ask for it: menu → Calls…, Make summary.")
             }
             if summary == "claude" {
                 Section("Claude Code") {
