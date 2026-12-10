@@ -399,6 +399,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         giveUp.invalidate()
         if recorder != nil { return }
         guard answer == .alertFirstButtonReturn else {
+            // closed because this app let the mic go: another call app still on it gets its own question
+            guard callAppsUsingMic().contains(app) else { return }
             watch.stopped()  // holding the mic: wait for the call app to let it go before asking again
             return
         }
