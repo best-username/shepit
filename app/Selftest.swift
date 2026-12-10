@@ -162,6 +162,11 @@ func runSelftest() {
     precondition(Settings.defaultSummary { _ in nil } == "none")
     settings.set("/tmp/x", forKey: "callsDir"); settings.set("auto", forKey: "language")
     settings.set("api", forKey: "summary"); settings.set("llama3", forKey: "apiModel")
+    // Summary only on request: none after a call, the Keychain untouched; the Calls window asks anyway.
+    settings.set(false, forKey: "summaryAuto")
+    precondition(Settings.pipelineEnvironment([:], settings, apiKey: key)["CALLREC_SUMMARY"] == "none" && keyReads == 0)
+    precondition(Settings.pipelineEnvironment([:], settings, summarize: true, apiKey: key)["CALLREC_SUMMARY"] == "api")
+    settings.removeObject(forKey: "summaryAuto")
     env = Settings.pipelineEnvironment([:], settings, apiKey: key)
     precondition(env["CALLS_DIR"] == "/tmp/x" && env["CALLREC_LANG"] == "auto" && env["CALLREC_API_KEY"] == "sk-test")
     precondition(env["CALLREC_API_URL"] == Settings.defaultAPIURL && env["CALLREC_API_MODEL"] == "llama3")

@@ -22,7 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let modeItem = NSMenuItem(title: String(localized: "When a call starts"), action: nil, keyEquivalent: "")
     private var settingsWindow: NSWindow?
     private var callsWindow: NSWindow?
-    private lazy var callsModel = CallsModel { [weak self] folder, done in self?.runPipeline(folder, done: done) }
+    private lazy var callsModel = CallsModel { [weak self] folder, done in self?.runPipeline(folder, summarize: true, done: done) }
     private let updateItem = NSMenuItem(title: String(localized: "Shepit update available…"), action: #selector(AppDelegate.openUpdate), keyEquivalent: "")
     private var updateTimer: Timer?
     /// The "Record this call?" window is open: the tick does not ask again.
@@ -253,13 +253,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             : "test: FAIL: " + String(localized: "\(problems.joined(separator: "; ")) — check the permission and the volume")
     }
 
-    /// `done` (a summary asked for in the Calls window) runs on the main queue at the end; without
-    /// it an open Calls window is reloaded.
-    private func runPipeline(_ folder: URL, done: (() -> Void)? = nil) {
+    /// `summarize`: a summary asked for in the Calls window, written even when Settings → Summary
+    /// writes none after a call. `done` runs on the main queue at the end; without it an open Calls
+    /// window is reloaded.
+    private func runPipeline(_ folder: URL, summarize: Bool = false, done: (() -> Void)? = nil) {
         let process = Process()
         process.executableURL = Paths.pipeline
         process.arguments = [folder.path]
-        process.environment = Settings.pipelineEnvironment(ProcessInfo.processInfo.environment)
+        process.environment = Settings.pipelineEnvironment(ProcessInfo.processInfo.environment, summarize: summarize)
         let fd = Darwin.open(folder.appendingPathComponent("log.txt").path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
         if fd >= 0 {
             let log = FileHandle(fileDescriptor: fd, closeOnDealloc: true)

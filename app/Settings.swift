@@ -31,7 +31,10 @@ enum Settings {
     }
 
     /// process-call.sh reads these; run by hand it falls back to ~/Calls, auto, Claude Code.
+    /// After a call the summary is written unless `summaryAuto` is off (then only on request:
+    /// `summarize`, from the Calls window, and no tokens are spent on the other calls).
     static func pipelineEnvironment(_ base: [String: String], _ defaults: UserDefaults = .standard,
+                                    summarize: Bool = false,
                                     apiKey: () -> String? = Keychain.read) -> [String: String] {
         var env = base
         env["PATH"] = "/opt/homebrew/bin:\(Paths.home.path)/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -43,7 +46,7 @@ enum Settings {
         // The settings find the CLIs (also inside the ChatGPT app); the pipeline uses the same ones.
         if let claude = cliPath("claude") { env["CLAUDE_BIN"] = claude }
         if let codex = cliPath("codex") { env["CODEX_BIN"] = codex }
-        env["CALLREC_SUMMARY"] = summary
+        env["CALLREC_SUMMARY"] = summarize || defaults.object(forKey: "summaryAuto") as? Bool ?? true ? summary : "none"
         if summary == "claude" {
             env["CALLREC_SUMMARY_MODEL"] = defaults.string(forKey: "summaryModel") ?? "sonnet"
             env["CALLREC_SUMMARY_EFFORT"] = defaults.string(forKey: "summaryEffort") ?? "high"
@@ -51,7 +54,7 @@ enum Settings {
         if summary == "codex", let model = defaults.string(forKey: "codexModel"), !model.isEmpty {
             env["CALLREC_CODEX_MODEL"] = model  // unset: Codex's own default model
         }
-        if summary == "api" {  // the Keychain is touched only when the API is in use
+        if summary == "api" && env["CALLREC_SUMMARY"] == "api" {  // the Keychain is touched only when the API is used
             env["CALLREC_API_URL"] = defaults.string(forKey: "apiURL") ?? defaultAPIURL
             env["CALLREC_API_MODEL"] = defaults.string(forKey: "apiModel") ?? ""
             if let key = apiKey(), !key.isEmpty { env["CALLREC_API_KEY"] = key }
@@ -549,6 +552,7 @@ private struct HistoryTab: View {
 
 private struct SummaryTab: View {
     @AppStorage("summary") private var summary = Settings.defaultSummary()
+    @AppStorage("summaryAuto") private var summaryAuto = true
     @AppStorage("summaryModel") private var model = "sonnet"
     @AppStorage("summaryEffort") private var effort = "high"
     @AppStorage("apiURL") private var apiURL = Settings.defaultAPIURL
@@ -564,6 +568,8 @@ private struct SummaryTab: View {
                     Text("Codex").tag("codex")
                     Text("API (OpenAI-compatible)").tag("api")
                 }
+                Toggle("Write a summary after every call", isOn: $summaryAuto)
+                note("Off: after a call only the transcript is made, without the fix of names and terms either, and no tokens are spent. A summary is written when you ask for it: menu → Calls…, Make summary.")
             }
             if summary == "claude" {
                 Section("Claude Code") {
