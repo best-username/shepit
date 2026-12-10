@@ -133,10 +133,12 @@ the same keys, add it to `CFBundleLocalizations`, and teach `t` in the scripts.
   keep the main clone on `main`: the installed app runs `process-call.sh` from the folder it was
   built in (`build.sh` writes it into Info.plist), so a branch checked out there is what records
   the next call. `./build.sh` in a worktree points the app at that worktree; that is fine for
-  testing an app change, but run `./build.sh` in the main clone again after the merge.
+  testing an app change, but `models/` is not in git: link the main clone's
+  (`ln -s ../../models models` in the worktree) before processing a recording there. After the
+  merge, in the main clone: `git pull --ff-only`, then `./build.sh` again.
 - Plans and ideas are GitHub issues; a PR that closes one says `Closes #N`.
 - Releases: installs track `stable` (cloned with `-b stable`; daily check `git rev-list HEAD..@{u}`).
-  A release is `git push origin main:stable` plus a tag `vX.Y` (match
+  A release (from a `main` pulled after the merge) is `git push origin main:stable` plus a tag `vX.Y` (match
   `CFBundleShortVersionString` in `app/Info.plist`), so run the tests before it. A merge into
   `main` alone reaches no one but clones still on `main`.
 - Ask the user before pushing; commits end with a `Co-Authored-By` line only.

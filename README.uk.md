@@ -177,6 +177,7 @@ README є англійською (`README.md`) і українською (`READM
 ## Перевірки
 
 `tests/test_pipeline.sh`, `tests/test_call.sh`, `tests/test_install.sh`, `python3 tests/test_l10n.py`, `uv run --no-project --python 3.12 --with numpy python merge.py --selftest`,
+`uv run --no-project --python 3.12 --with numpy python clean.py --selftest`,
 `~/Applications/Shepit.app/Contents/MacOS/Shepit --selftest`.
 
 ## Відомі обмеження

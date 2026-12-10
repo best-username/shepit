@@ -1,4 +1,4 @@
-models/
+models
 .build/
 .worktrees/
 __pycache__/
