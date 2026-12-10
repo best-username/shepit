@@ -82,7 +82,7 @@ tracks() {
       python "$HERE/diarize.py" "$wav" "$DIR/.tmp" "$who" --language "$LANGUAGE" "$@" > "$DIR/.tmp/$who.tracks"; then
     cat "$DIR/.tmp/$who.tracks"
   else
-    [ "$DIARIZE" = off ] || log "warning: diarize $who failed: one track, no speakers told apart"
+    [ "$DIARIZE" = off ] || log "warning: diarize $who failed: one track, no speakers told apart" >&2
     printf '%s\t%s\n' "$wav" "$LANGUAGE"
   fi
 }
@@ -259,7 +259,8 @@ if [ ! -f "$DIR/transcript.txt" ]; then
   others=""; [ -z "$people" ] || [ "$people" -lt 2 ] || others=$((people - 1))
   tracks "$DIR/others16k.wav" others ${others:+--speakers "$others"} \
     ${CALLREC_SPEAKER_THRESHOLD:+--threshold "$CALLREC_SPEAKER_THRESHOLD"} > "$DIR/.tmp/others.list"
-  tracks "$DIR/me16k.wav" me --speakers 1 > "$DIR/.tmp/me.list"
+  # the mic is one speaker: diarize.py only to guess the language of each turn
+if [ "$LANGUAGE" = auto ]; then tracks "$DIR/me16k.wav" me --speakers 1; else printf '%s\t%s\n' "$DIR/me16k.wav" "$LANGUAGE"; fi > "$DIR/.tmp/me.list"
   n="$(cut -f1 "$DIR/.tmp/others.list" | while IFS= read -r f; do [ ! -f "${f%.wav}.turns" ] || cut -f3 "${f%.wav}.turns"; done \
     | sort -u | awk 'END { print NR ? NR : 1 }')"
   log "transcript: $n speaker(s) among the others; languages: $(cut -f2 "$DIR/.tmp/others.list" "$DIR/.tmp/me.list" | sort -u | tr '\n' ' ')"

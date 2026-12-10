@@ -475,7 +475,7 @@ private struct GeneralTab: View {
                     Text("Detect automatically").tag("auto")
                 }
                 Toggle("Tell the speakers apart by voice", isOn: $diarize)
-                note("The others become Speaker 1, 2, … instead of one Others, each turn in its own language. Counted from the voices; when the count is wrong, put the number of people (you included) into a speakers file in the call's folder and process it again.")
+                note("The others become Speaker 1, 2, … instead of one Others, each turn in its own language. Counted from the voices; when the count is wrong, put the number of people (you included) into a speakers file in the call's folder, delete its transcript.txt and summary.md and press «Process again» in History.")
             }
         }
         .formStyle(.grouped)

@@ -381,6 +381,7 @@ grep -q 'transcript: 2 speaker(s) among the others; languages: en' "$T/run23.log
 [ "$(sed -E 's/^\[[0-9:]+\] //' "$D/transcript.txt" | tr '\n' ' ')" = "Співрозмовник 1: w1 Співрозмовник 2: w2 Співрозмовник 1: w1 Співрозмовник 2: w2 " ] \
   || fail "diarization: transcript $(cat "$D/transcript.txt")"
 grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || fail "diarization: call times $(cat "$D/transcript.txt")"
-! ls "$D"/.tmp "$D"/*.wav >/dev/null 2>&1 || fail "diarization: work files left behind"
+[ ! -e "$D/.tmp" ] || fail "diarization: .tmp left behind"
+! ls "$D"/*.wav >/dev/null 2>&1 || fail "diarization: wav files left behind"
 
 echo "test_pipeline: OK"

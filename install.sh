@@ -40,7 +40,13 @@ say "$(t "Розрізнення співрозмовників за голос�
 fetch sherpa-onnx-pyannote-segmentation-3-0.tar.bz2 \
   https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2 \
   24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488
-[ -f "$M/sherpa-onnx-pyannote-segmentation-3-0/model.onnx" ] || tar -xjf "$M/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2" -C "$M"
+# unpacked aside and moved in whole, so a cut-off unpack is redone next time rather than kept
+if [ ! -f "$M/sherpa-onnx-pyannote-segmentation-3-0/model.onnx" ]; then
+  rm -rf "$M/.unpack" && mkdir -p "$M/.unpack"
+  tar -xjf "$M/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2" -C "$M/.unpack"
+  rm -rf "$M/sherpa-onnx-pyannote-segmentation-3-0"
+  mv "$M/.unpack/sherpa-onnx-pyannote-segmentation-3-0" "$M/" && rm -rf "$M/.unpack"
+fi
 fetch wespeaker_en_voxceleb_resnet34_LM.onnx \
   https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx \
   ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b

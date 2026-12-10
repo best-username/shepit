@@ -153,9 +153,12 @@ def detect(audio: np.ndarray, turns: list[Turn], work: pathlib.Path) -> list[tup
         for f in files[b:b + DETECT_BATCH]:
             args += ["-f", f]
         run = subprocess.run(args, capture_output=True, text=True)
+        if run.returncode != 0:
+            # half the turns unguessed would let the others' votes pick their language
+            sys.exit(f"diarize: language detection failed ({run.returncode}): {run.stderr.strip()[-300:]}")
         current = None
         for line in (run.stdout + run.stderr).splitlines():
-            if m := re.search(r"processing '([^']+)'", line):
+            if m := re.search(r"processing '(.+)' \(\d+ samples", line):
                 current = clips.get(m.group(1))
             elif (m := re.search(r"auto-detected language: (\w+)(?: \(p = ([0-9.]+)\))?", line)) and current is not None:
                 found[current] = (m.group(1), float(m.group(2) or 1))

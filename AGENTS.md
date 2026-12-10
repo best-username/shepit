@@ -71,8 +71,8 @@ deleted only after the encode's duration is verified) → `clean` (`clean.py` �
 time into `[hh:mm:ss] Я/Інші: …`, `Me/Others` with an English UI; with `CALLREC_DIARIZE=on`
 (setting `diarize`, off by default) `diarize.py` splits the others by voice — the count from the
 voices (1.0 threshold, clusters under 15 s or 1.5% of the speech merged into the nearest voice;
-`<folder>/speakers` or `CALLREC_SPEAKERS`, people incl. me, forces it for a redo) — and the mic
-into turns, with Whisper's language per turn when the language is auto; Whisper runs once per
+`<folder>/speakers` or `CALLREC_SPEAKERS`, people incl. me, forces it for a redo) — and, when the
+language is auto, the mic into turns, with Whisper's language per turn; Whisper runs once per
 language track (speech only), word times mapped back to call time and speaker through `.turns`,
 labels `Співрозмовник N` / `Speaker N` (`Інші` with one voice); a failed `diarize.py` gives one
 track per channel) → `fix` (the summary writer with
