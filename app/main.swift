@@ -19,19 +19,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var tabCheck: (bundle: String, at: Date, site: String?) = ("", .distantPast, nil)
     private var askedForAutomation = false
     private let loginItem = NSMenuItem(title: String(localized: "Open at login"), action: #selector(AppDelegate.toggleLogin), keyEquivalent: "")
-    private let autoItem = NSMenuItem(title: String(localized: "Record calls automatically"), action: #selector(AppDelegate.toggleAuto), keyEquivalent: "")
+    /// "When a call starts" and its three modes (Settings.recordMode), each item's representedObject.
+    private let modeItem = NSMenuItem(title: String(localized: "When a call starts"), action: nil, keyEquivalent: "")
     private var settingsWindow: NSWindow?
     private let updateItem = NSMenuItem(title: String(localized: "Shepit update available…"), action: #selector(AppDelegate.openUpdate), keyEquivalent: "")
     private var updateTimer: Timer?
+    /// The "Record this call?" window is open: the tick does not ask again.
+    private var asking = false
     private let updater = Updater()
     private let history = History()
     private let models = ModelStore()
 
-    /// Start recording when a call app takes the mic; on by default.
-    /// `defaults write local.callrecorder autoStart -bool false` turns it off, as does the menu.
-    private var autoStart: Bool {
-        get { UserDefaults.standard.object(forKey: "autoStart") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "autoStart") }
+    /// What a call app taking the mic does: record (the default), ask first, or nothing.
+    /// `defaults write local.callrecorder recordMode ask` sets it, as do the menu and the settings.
+    private var recordMode: String {
+        get { Settings.recordMode() }
+        set { UserDefaults.standard.set(newValue, forKey: "recordMode") }
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -49,8 +52,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(toggleItem)
         menu.addItem(levelsItem)
         menu.addItem(.separator())
-        autoItem.target = self
-        menu.addItem(autoItem)
+        let modes = NSMenu()
+        for (mode, title) in [("auto", String(localized: "Record automatically")), ("ask", String(localized: "Ask first")),
+                              ("off", String(localized: "Do nothing"))] {
+            let item = NSMenuItem(title: title, action: #selector(AppDelegate.chooseRecordMode(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = mode
+            modes.addItem(item)
+        }
+        modeItem.submenu = modes
+        menu.addItem(modeItem)
         loginItem.target = self
         menu.addItem(loginItem)
         // On by default, so a new Mac needs no trip to System Settings; also re-registers a renamed app.
@@ -116,8 +127,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if recorder == nil { start(name: nil, request: "", test: false) } else { stop() }
     }
 
-    @objc func toggleAuto() {
-        autoStart.toggle()
+    @objc func chooseRecordMode(_ sender: NSMenuItem) {
+        if let mode = sender.representedObject as? String { recordMode = mode }
         refresh()
     }
 
@@ -265,11 +276,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let onMic { callApp = onMic }
         guard let recorder else {
             let site = onMic.flatMap(callSite)
-            if watch.feed(callAppOnMic: onMic != nil && site != "", callLoud: false, recording: false) == .start, autoStart {
-                start(name: nil, request: "", test: false)
-                if let recorder = self.recorder {
-                    appendLog(recorder.folder, "auto-start: \(callApp) тримає мікрофон" + (site.map { ", вкладка \($0)" } ?? ""))
-                    notify(String(localized: "Recording started: a call in \(appName(callApp)). Stop it from the menu"))
+            if watch.feed(callAppOnMic: onMic != nil && site != "", callLoud: false, recording: false) == .start, !asking {
+                switch recordMode {
+                case "auto":
+                    start(name: nil, request: "", test: false)
+                    if let recorder = self.recorder {
+                        appendLog(recorder.folder, "auto-start: \(callApp) тримає мікрофон" + (site.map { ", вкладка \($0)" } ?? ""))
+                        notify(String(localized: "Recording started: a call in \(appName(callApp)). Stop it from the menu"))
+                    }
+                case "ask":
+                    // Asked after this tick returns: a modal inside the timer's callback would hold
+                    // the timer, and with it the status line and auto-stop of a recording started meanwhile.
+                    asking = true
+                    let app = callApp
+                    DispatchQueue.main.async { [weak self] in self?.askToRecord(app: app, site: site) }
+                default: break
                 }
             }
             return
@@ -326,6 +347,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refresh()
     }
 
+    /// Record mode "ask": a call app holds the mic, "Record this call?". Nothing is recorded before
+    /// Record. The window closes by itself after 2 min, when that app lets the mic go or when a
+    /// recording starts from the menu; then, as after Don't record, there is no new question until
+    /// the call app lets the mic go.
+    private func askToRecord(app: String, site: String?) {
+        defer { asking = false }
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Record this call?")
+        alert.informativeText = String(localized: "\(appName(app)) is using the microphone. Record the call?")
+        alert.addButton(withTitle: String(localized: "Record"))
+        alert.addButton(withTitle: String(localized: "Don't record"))
+        alert.window.level = .floating
+        NSApp.activate(ignoringOtherApps: true)
+        let asked = Date()
+        let giveUp = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            if self?.recorder != nil || !callAppsUsingMic().contains(app) || Date().timeIntervalSince(asked) > 120 {
+                NSApp.abortModal()
+            }
+        }
+        RunLoop.main.add(giveUp, forMode: .modalPanel)
+        let answer = alert.runModal()
+        giveUp.invalidate()
+        if recorder != nil { return }
+        guard answer == .alertFirstButtonReturn else {
+            watch.stopped()  // holding the mic: wait for the call app to let it go before asking again
+            return
+        }
+        start(name: nil, request: "", test: false)
+        guard let recorder else { return }
+        appendLog(recorder.folder, "auto-start: \(app) тримає мікрофон" + (site.map { ", вкладка \($0)" } ?? "") + "; запис підтверджено")
+    }
+
     /// For a browser on the mic: the host of an open call tab, or "" when there is none (ChatGPT voice
     /// and the like) or the browser cannot be asked. nil for a call app that is not a browser.
     private func callSite(_ bundleID: String) -> String? {
@@ -367,7 +420,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             updateItem.isHidden = true
         }
-        autoItem.state = autoStart ? .on : .off
+        let mode = recordMode
+        modeItem.submenu?.items.forEach { $0.state = $0.representedObject as? String == mode ? .on : .off }
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
         guard let button = statusItem?.button else { return }
         if let recorder {

@@ -55,8 +55,8 @@ fix build on Friday; if the crash is gone, Monday's release stands.
 
 Shepit records the other people on the call, and by default it starts by itself when a call app
 takes the microphone. In many places recording a call needs everyone's consent (for example, some
-US states, Germany, the EU under GDPR). Tell people you are recording, or turn auto-recording off:
-menu → "Record calls automatically". Following the law where you and the others are is on you.
+US states, Germany, the EU under GDPR). Tell people you are recording, or have Shepit ask first:
+menu → "When a call starts" → "Ask first" (or "Do nothing"). Following the law where you and the others are is on you.
 
 ## Install
 
@@ -92,8 +92,10 @@ a recording: `build.sh` refuses.
   macOS asks once for permission to control the browser (Privacy & Security → Automation); without
   it, browser calls do not auto-start. Other browsers do not auto-start. When the call app has let
   go of the microphone and the call channel has been silent for 30 s, recording stops. A muted
-  microphone in a live call does not stop it: while the others are heard, it records. Off in the
-  menu: "Record calls automatically".
+  microphone in a live call does not stop it: while the others are heard, it records. Menu → "When a
+  call starts": "Record automatically" (the default), "Ask first" ("Record this call?"; nothing is
+  recorded before Record, and the question goes away by itself after 2 min or when the call ends),
+  or "Do nothing".
 - Without a name, the folder is named from the content of the call.
 - `call` run during a recording attaches to it.
 - A forgotten recording stops by itself when the call channel has been quiet for 15 min (under 20
@@ -187,7 +189,7 @@ the transcript labels («Я / Інші» or "Me / Others"); the summary follows 
 ## Development
 
 How it works, how to build and test, where the logs and the traps are: [AGENTS.md](AGENTS.md) (for
-coding agents: Claude Code reads it through `CLAUDE.md`, Codex directly). Work happens on `main`;
+coding agents: Claude Code reads it through `CLAUDE.md`, Codex directly). Changes go through pull requests into `main`: [CONTRIBUTING.md](CONTRIBUTING.md);
 installs track `stable`, and a release moves it: `git push origin main:stable` plus a tag `vX.Y`. The README is in English (`README.md`) and Ukrainian (`README.uk.md`):
 change both.
 
@@ -195,6 +197,7 @@ change both.
 
 `tests/test_pipeline.sh`, `tests/test_call.sh`, `tests/test_install.sh`, `python3 tests/test_l10n.py`,
 `uv run --no-project --python 3.12 --with numpy python merge.py --selftest`,
+`uv run --no-project --python 3.12 --with numpy python clean.py --selftest`,
 `~/Applications/Shepit.app/Contents/MacOS/Shepit --selftest`.
 
 ## Known limits

@@ -42,7 +42,7 @@ A new behaviour gets a scenario in `tests/test_pipeline.sh` (shell) or a check i
 
 | Path | Role |
 |---|---|
-| `app/main.swift` | `AppDelegate`: menu, `callrec://` URLs (start, test, stop, settings), auto-start/auto-stop tick, update check timer |
+| `app/main.swift` | `AppDelegate`: menu, `callrec://` URLs (start, test, stop, settings), auto-start/auto-stop tick (record mode auto / ask: "Record this call?" in `askToRecord` / off), update check timer |
 | `app/Recorder.swift` | one recording = segments `system-N.caf` + `mic-N.caf`; a new segment on any audio device change |
 | `app/MicCapture.swift` | mic via AVAudioEngine, device chosen in settings (`micDevice` UID) or system default |
 | `app/SystemAudioCapture.swift` | system audio via a Core Audio process tap + private aggregate device |
@@ -107,7 +107,7 @@ logs its reason and fails the step. The settings window opens once on the first 
 - `<calls>/.current`: `<folder>\n<request id>` of the latest recording (the app ↔ `call` handshake).
 - `<calls>/glossary.md`: names and terms; not in git, copied by hand between Macs.
 - Settings: `defaults read local.callrecorder` (keys: callsDir, language, summary, summaryModel,
-  summaryEffort, codexModel, welcomed, apiURL, apiModel, autoStart, diarize, loginItem, quietMinutes, maxHours, whisperModel,
+  summaryEffort, codexModel, welcomed, apiURL, apiModel, recordMode (auto | ask | off; unset: autoStart false → off, else auto), diarize, loginItem, quietMinutes, maxHours, whisperModel,
   micDevice, settingsTab). API key: Keychain service `local.callrecorder`, account `summary-api-key`.
 - Updater log: `~/Library/Logs/Shepit-update.log`. App errors: `log show --predicate 'process == "Shepit"' --last 10m`
   (use `/usr/bin/log` in zsh).
@@ -138,10 +138,19 @@ the same keys, add it to `CFBundleLocalizations`, and teach `t` in the scripts.
 - Only text leaves the Mac (transcript + glossary to the summary writer); `claude -p` and
   `codex exec` keep no session files, so deleting a call folder deletes the call on the Mac (the
   summary service keeps what it was sent under its own terms).
+- Changes go through pull requests: one branch and one PR per feature or fix, squash-merged into
+  `main`. Work in a worktree (`git worktree add .worktrees/<name> -b <branch> origin/main`) and
+  keep the main clone on `main`: the installed app runs `process-call.sh` from the folder it was
+  built in (`build.sh` writes it into Info.plist), so a branch checked out there is what records
+  the next call. `./build.sh` in a worktree points the app at that worktree; that is fine for
+  testing an app change, but `models/` is not in git: link the main clone's
+  (`ln -s ../../models models` in the worktree) before processing a recording there. After the
+  merge, in the main clone: `git pull --ff-only`, then `./build.sh` again.
+- Plans and ideas are GitHub issues; a PR that closes one says `Closes #N`.
 - Releases: installs track `stable` (cloned with `-b stable`; daily check `git rev-list HEAD..@{u}`).
-  Work on `main`; a release is `git push origin main:stable` plus a tag `vX.Y` (match
-  `CFBundleShortVersionString` in `app/Info.plist`), so run the tests before it. A push to `main`
-  alone reaches no one but clones still on `main`.
+  A release (from a `main` pulled after the merge) is `git push origin main:stable` plus a tag `vX.Y` (match
+  `CFBundleShortVersionString` in `app/Info.plist`), so run the tests before it. A merge into
+  `main` alone reaches no one but clones still on `main`.
 - Ask the user before pushing; commits end with a `Co-Authored-By` line only.
 - Update counts from the commit the app was built from (`ShepitCommit` in its Info.plist, `+` =
   local edits) to the upstream, not from the clone: an app older than its clone (a pull whose
@@ -153,4 +162,4 @@ the same keys, add it to `CFBundleLocalizations`, and teach `t` in the scripts.
   from the clone.
 - On a Mac that only runs Shepit (installed from `origin/stable`), do not edit tracked files to get
   the install working: the in-app Update refuses to pull over local changes and names them. Report
-  the problem, or fix it in a commit on `main` and release it.
+  the problem, or fix it in a PR and release it.
