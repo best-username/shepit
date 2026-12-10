@@ -119,6 +119,8 @@ call --test
   ChatGPT для Mac, або `brew install codex` і `codex login` під своїм акаунтом ChatGPT; модель — з налаштувань Codex або вписана тут), або будь-який OpenAI-сумісний API —
   OpenAI, Claude (`https://api.anthropic.com/v1`), OpenRouter, Ollama чи LM Studio локально. Ключ
   лежить у Keychain.
+- **Писати саммарі після кожного дзвінка** (за замовчуванням увімкнено). Вимкнено: після дзвінка
+  робиться лише транскрипт і токени не витрачаються; саммарі пишеться, коли попросиш у вікні «Дзвінки».
 
 `process-call.sh`, запущений руками, налаштувань не бачить: бере `~/Calls`, автовизначення мови й Claude
 Code, якщо не задати `CALLS_DIR`, `CALLREC_LANG`, `CALLREC_SUMMARY` (`none` / `claude` / `codex` + `CALLREC_CODEX_MODEL` / `api` +

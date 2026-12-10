@@ -88,7 +88,9 @@ read-only sandbox, `-o` file; its stderr echoes the transcript, so it never goes
 `/opt/homebrew/bin`, `/usr/local/bin`, then for codex any executable `codex` under
 `ChatGPT.app`/`Codex.app` `Contents/Resources`, whose layout changes between ChatGPT versions)
 and passes them as `CLAUDE_BIN` / `CODEX_BIN`; by hand the pipeline uses PATH. Until the user picks,
-the summary goes to Claude Code, else Codex, else none (`Settings.defaultSummary`). A failed writer
+the summary goes to Claude Code, else Codex, else none (`Settings.defaultSummary`). With
+`summaryAuto` off (on by default) the app passes `CALLREC_SUMMARY=none` after a call, so no tokens
+are spent; the Calls window asks for one with `pipelineEnvironment(summarize: true)`. A failed writer
 logs its reason and fails the step. The settings window opens once on the first launch (`welcomed`).
 
 ## State and logs
@@ -99,7 +101,7 @@ logs its reason and fails the step. The settings window opens once on the first 
 - `<calls>/glossary.md`: names and terms; not in git, copied by hand between Macs.
 - Settings: `defaults read local.callrecorder` (keys: callsDir, language, summary, summaryModel,
   summaryEffort, codexModel, welcomed, apiURL, apiModel, autoStart, loginItem, quietMinutes, maxHours, whisperModel,
-  micDevice, settingsTab). API key: Keychain service `local.callrecorder`, account `summary-api-key`.
+  micDevice, settingsTab, summaryAuto). API key: Keychain service `local.callrecorder`, account `summary-api-key`.
 - Updater log: `~/Library/Logs/Shepit-update.log`. App errors: `log show --predicate 'process == "Shepit"' --last 10m`
   (use `/usr/bin/log` in zsh).
 

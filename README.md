@@ -126,6 +126,8 @@ Shepit (version and updates: `git pull` + `install.sh` in one button). The main 
   Codex's settings or is entered here), or any OpenAI-compatible API: OpenAI, Claude
   (`https://api.anthropic.com/v1`), OpenRouter, Ollama or LM Studio locally. The key is kept in
   the Keychain.
+- **Write a summary after every call** (on by default). Off: after a call only the transcript is
+  made and no tokens are spent; a summary is written when you ask for it in the Calls window.
 
 `process-call.sh` run by hand does not see the settings: it uses `~/Calls`, language detection and
 Claude Code unless you set `CALLS_DIR`, `CALLREC_LANG`, `CALLREC_SUMMARY` (`none` / `claude` / `codex`
