@@ -178,7 +178,7 @@ the transcript labels («Я / Інші» or "Me / Others"); the summary follows 
 ## Development
 
 How it works, how to build and test, where the logs and the traps are: [AGENTS.md](AGENTS.md) (for
-coding agents: Claude Code reads it through `CLAUDE.md`, Codex directly). Work happens on `main`;
+coding agents: Claude Code reads it through `CLAUDE.md`, Codex directly). Changes go through pull requests into `main`: [CONTRIBUTING.md](CONTRIBUTING.md);
 installs track `stable`, and a release moves it: `git push origin main:stable` plus a tag `vX.Y`. The README is in English (`README.md`) and Ukrainian (`README.uk.md`):
 change both.
 
