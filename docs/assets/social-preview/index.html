@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<!-- GitHub social preview for Shepit, 1280×640. Variants: ?v=a | b | c. Render: ./render.sh -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shepit social preview</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    font-family: -apple-system, "SF Pro Display", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    color: #1d1d1f;
+    position: relative;
+  }
+  .variant { display: none; position: absolute; inset: 0; overflow: hidden; }
+  body.a .va, body.b .vb, body.c .vc { display: block; }
+
+  .name { font-weight: 700; letter-spacing: -0.035em; line-height: 1; display: flex; align-items: center; }
+  .name svg { flex: none; }
+  .tagline { font-weight: 600; letter-spacing: -0.025em; }
+  .support { font-weight: 500; letter-spacing: -0.01em; }
+  .shot { position: absolute; display: block; }
+  .win { position: absolute; overflow: hidden; width: var(--w); }
+  .win img { display: block; width: calc(var(--w) * 1372 / 1360);
+    margin: calc(var(--w) * -8 / 1360) 0 0 calc(var(--w) * -6 / 1360); }
+
+  /* A: light, split, settings window bleeding off the bottom */
+  .va { background: #f5f5f7; }
+  .va .text { position: absolute; left: 88px; top: 92px; width: 500px; }
+  .va .name { font-size: 64px; gap: 14px; color: #1d1d1f; }
+  .va .tagline { margin-top: 42px; font-size: 60px; line-height: 1.04; }
+  .va .tagline span { display: block; }
+  .va .support { margin-top: 34px; font-size: 25px; line-height: 1.4; color: #6e6e73; }
+  .va .win { --w: 660px; left: 596px; top: 190px; height: 460px; border-radius: 16px 16px 0 0;
+    box-shadow: 0 0 0 1px rgba(0,0,0,.06), 0 30px 80px rgba(0,0,0,.14), 0 8px 24px rgba(0,0,0,.06); }
+
+  /* B: dark, split, the real menu */
+  .vb { background: #0b0b0d; color: #f5f5f7; }
+  .vb .text { position: absolute; left: 88px; top: 0; bottom: 0; width: 560px;
+    display: flex; flex-direction: column; justify-content: center; }
+  .vb .name { font-size: 132px; gap: 18px; }
+  .vb .tagline { margin-top: 30px; font-size: 42px; line-height: 1.2; color: #f5f5f7; }
+  .vb .support { margin-top: 20px; font-size: 25px; line-height: 1.4; color: #a1a1a6; }
+  .vb .shot { left: 700px; top: 145px; width: 525px; border-radius: 20px;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.12), 0 40px 100px rgba(0,0,0,.6); }
+
+  /* C: centered, tagline first, window rising from the bottom */
+  .vc { background: #fff; text-align: center; }
+  .vc .text { position: absolute; left: 0; right: 0; top: 78px; }
+  .vc .name { justify-content: center; font-size: 40px; gap: 10px; color: #1d1d1f; }
+  .vc .tagline { margin-top: 22px; font-size: 64px; line-height: 1.05; }
+  .vc .support { margin-top: 20px; font-size: 26px; color: #6e6e73; }
+  .vc .win { --w: 820px; left: 230px; top: 360px; height: 290px; border-radius: 18px 18px 0 0;
+    box-shadow: 0 0 0 1px rgba(0,0,0,.07), 0 -10px 60px rgba(0,0,0,.10); }
+</style>
+</head>
+<body>
+<!-- The mic: the app's menu-bar symbol (SF Symbol "mic"), redrawn -->
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+    <rect x="8.6" y="2.6" width="6.8" height="12" rx="3.4"/>
+    <path d="M5.2 11.2a6.8 6.8 0 0 0 13.6 0"/>
+    <path d="M12 18v3.4M8.8 21.4h6.4"/>
+  </symbol>
+</svg>
+
+<section class="variant va">
+  <div class="text">
+    <div class="name"><svg width="58" height="58" style="color:#2563eb"><use href="#mic"/></svg>Shepit</div>
+    <div class="tagline"><span>Your meetings.</span><span>Your Mac.</span><span>Your data.</span></div>
+    <div class="support">Local transcription. AI summaries.<br>No meeting bots.</div>
+  </div>
+  <div class="win"><img src="../settings.png" alt=""></div>
+</section>
+
+<section class="variant vb">
+  <div class="text">
+    <div class="name">Shepit</div>
+    <div class="tagline">Your meetings. Your Mac.<br>Your data.</div>
+    <div class="support">Local transcription. AI summaries.<br>No meeting bots.</div>
+  </div>
+  <img class="shot" src="../menu.png" alt="">
+</section>
+
+<section class="variant vc">
+  <div class="text">
+    <div class="name"><svg width="38" height="38" style="color:#2563eb"><use href="#mic"/></svg>Shepit</div>
+    <div class="tagline">Your meetings. Your Mac. Your data.</div>
+    <div class="support">Local transcription · AI summaries · No meeting bots</div>
+  </div>
+  <div class="win"><img src="../settings.png" alt=""></div>
+</section>
+
+<script>
+  document.body.className = new URLSearchParams(location.search).get('v') || 'a';
+</script>
+</body>
+</html>
