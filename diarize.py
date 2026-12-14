@@ -39,8 +39,9 @@ import wave
 import numpy as np
 
 HERE = pathlib.Path(__file__).resolve().parent
-SEGMENTATION = HERE / "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
-EMBEDDING = HERE / "models/wespeaker_en_voxceleb_resnet34_LM.onnx"
+MODELS = pathlib.Path(os.environ.get("CALLREC_MODELS") or HERE / "models")  # process-call.sh sets it
+SEGMENTATION = MODELS / "sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
+EMBEDDING = MODELS / "wespeaker_en_voxceleb_resnet34_LM.onnx"
 RATE = 16000
 GAP = 0.3                    # silence between turns glued into one track, s
 MIN_SPEAKER_SECONDS = 15.0   # a cluster with less speech than this...
