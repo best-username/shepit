@@ -12,6 +12,7 @@ Needs: Apple Silicon, macOS 15+, Homebrew, Xcode Command Line Tools (no Xcode ne
 | What | Command |
 |---|---|
 | First install, or anything changed | `./install.sh` (idempotent: brew `whisper.cpp uv jq`, Python 3.12 + numpy via uv, models with sha256, LocalVQE, app, `~/.local/bin/call`) |
+| Install with Homebrew instead | `brew install best-username/tap/shepit && shepit-setup` (below: "Homebrew") |
 | Rebuild and relaunch the app only | `./build.sh` (refuses during a recording; `FORCE=1` overrides) |
 | Check permissions and both channels | `call --test` → must end in `test: PASS` |
 | Record by hand | `call [name]`, Ctrl+C stops; the processing log follows |
@@ -26,7 +27,8 @@ recording. A recording is in progress when `<calls>/<folder>/status` changed in 
 ```
 tests/test_pipeline.sh     # ~3 min; process-call.sh end to end with fake whisper/claude/curl
 tests/test_call.sh         # the `call` script against a fake app
-tests/test_install.sh      # how install.sh ends: no CLI is not an error, a failed step is
+tests/test_install.sh      # how install.sh ends (no CLI is not an error, a failed step is) and shepit-setup
+tests/test_homebrew.sh     # by hand, ~5 min: the formula with real Homebrew (install, upgrade, uninstall, reinstall)
 python3 tests/test_l10n.py   # every UI string has a Ukrainian translation, none is stale
 uv run --no-project --python 3.12 --with numpy python merge.py --selftest
 uv run --no-project --python 3.12 --with numpy python clean.py --selftest
@@ -52,8 +54,9 @@ A new behaviour gets a scenario in `tests/test_pipeline.sh` (shell) or a check i
 | `app/Selftest.swift` | `Shepit --selftest` |
 | `app/Info.plist` | bundle name Shepit, usage strings (mic, system audio, Apple Events), localizations en + uk |
 | `app/uk.lproj/`, `app/en.lproj/` | UI translations; `build.sh` copies them into the bundle |
-| `build.sh` | `swiftc` → ad-hoc codesign → `~/Applications/Shepit.app`, writes repo path + commit into Info.plist |
-| `install.sh` | one-step setup on a new Mac; also what the in-app updater runs after `git pull --ff-only`; its numbered steps (`== 3/8 …`) are the updater's progress bar |
+| `build.sh` | `swiftc` → ad-hoc codesign → `~/Applications/Shepit.app`, writes repo path + commit into Info.plist; `--bundle DIR` only builds (the formula), `--install APP` only installs (`shepit-setup`) |
+| `install.sh` | one-step setup on a new Mac; also what the in-app updater runs after `git pull --ff-only`; with `SHEPIT_HOMEBREW` set it is Homebrew's `shepit-setup`; its numbered steps (`== 3/8 …`) are the updater's progress bar in both modes |
+| `homebrew/shepit.rb` | the Homebrew formula; a release tag copies it into `best-username/homebrew-tap` (`.github/workflows/homebrew.yml`) |
 | `call` | CLI front: sends `callrec://` URLs, waits for `<calls>/.current`, tails the call's `log.txt` |
 | `process-call.sh` | the pipeline (below) |
 | `merge.py`, `clean.py` | segment merge to stereo; echo cancel (LocalVQE) and levelling |
@@ -85,7 +88,8 @@ A failure logs `error: <step>` (the History tab shows it as failed) and notifies
 removes half-written files.
 
 Environment (the app sets it from its settings; by hand the defaults apply):
-`CALLS_DIR` (~/Calls), `CALLREC_LANG` (a Whisper code or auto; the app's default is auto, not the
+`CALLS_DIR` (~/Calls), `CALLREC_MODELS` (the downloaded models: `<repo>/models`, Homebrew
+`~/Library/Application Support/Shepit/models`; LocalVQE stays in `<repo>/models`), `CALLREC_LANG` (a Whisper code or auto; the app's default is auto, not the
 system language; the summary is written in it), `CALLREC_UI_LANG` (uk | en, the transcript labels; default as the UI), `CALLREC_MODEL` (Whisper model path),
 `CALLREC_SUMMARY` (claude | codex | api | none), `CALLREC_DIARIZE` (off | on), `CALLREC_SPEAKERS`,
 `CALLREC_SPEAKER_THRESHOLD`, `CALLREC_SUMMARY_MODEL` / `_EFFORT` (Claude Code:
@@ -114,6 +118,29 @@ logs its reason and fails the step. The settings window opens once on the first 
   micDevice, settingsTab, summaryAuto). API key: Keychain service `local.callrecorder`, account `summary-api-key`.
 - Updater log: `~/Library/Logs/Shepit-update.log` (git), `~/Library/Logs/Shepit-install.log` (install.sh). App errors: `log show --predicate 'process == "Shepit"' --last 10m`
   (use `/usr/bin/log` in zsh).
+
+## Homebrew
+
+`brew install best-username/tap/shepit` builds from the release tarball on the user's Mac (no bottle,
+no Developer ID: a local build is not quarantined, so Gatekeeper has nothing to check) and keeps the
+pipeline in `$(brew --prefix)/opt/shepit/libexec`, the stable path the app's `CallRecorderRepo`
+points at; the app also carries `ShepitHomebrew` (the opt prefix), which switches it to Homebrew mode.
+The build sandbox has no network and no home folder: LocalVQE, ggml and its model are formula
+resources; the Whisper and diarization models, `uv`'s Python and the copy of the app in
+`~/Applications` come from `shepit-setup` (`install.sh` with `SHEPIT_HOMEBREW`), which also takes the
+models over from a git install (APFS clones) and removes its `~/.local/bin/call` link.
+
+- Updates: `brew upgrade shepit` replaces the keg, not the running copy in `~/Applications`, so a
+  recording goes on. The app compares its executable with the keg's (`Updater.brewHasNewer`): at
+  launch it runs `shepit-setup` when they differ (build.sh refuses during a recording), later it
+  offers Update. A pipeline started from a keg runs from a copy of it (`process-call.sh`, the
+  `Cellar` check), since `brew cleanup` deletes the old keg under a running pipeline.
+- `brew uninstall` has no hook: the app finds its pipeline gone at launch and offers the Trash.
+  Calls, models, settings and the Keychain item are never touched.
+- Test the formula with real Homebrew: `tests/test_homebrew.sh` (a local tap from the working tree;
+  install, `brew test`, upgrade, uninstall, reinstall; never runs `shepit-setup`).
+  `SHEPIT_TEST_SKIP_DEPS="uv whisper.cpp"` when brew would otherwise upgrade them (and their
+  dependents) on this Mac. `brew test` cannot run `Shepit --selftest`: no window server in its sandbox.
 
 ## UI languages
 
@@ -152,7 +179,9 @@ the same keys, add it to `CFBundleLocalizations`, and teach `t` in the scripts.
 - Plans and ideas are GitHub issues; a PR that closes one says `Closes #N`.
 - Releases: installs track `stable` (cloned with `-b stable`; daily check `git rev-list HEAD..@{u}`).
   A release (from a `main` pulled after the merge) is `git push origin main:stable` plus a tag `vX.Y` (match
-  `CFBundleShortVersionString` in `app/Info.plist`), so run the tests before it. A merge into
+  `CFBundleShortVersionString` in `app/Info.plist`), so run the tests before it. The tag also runs
+  `.github/workflows/homebrew.yml`: `tests/test_homebrew.sh` on a macOS runner, then the formula with
+  the tag's tarball url and sha256 goes to `best-username/homebrew-tap` (secret `TAP_TOKEN`). A merge into
   `main` alone reaches no one but clones still on `main`.
 - Ask the user before pushing; commits end with a `Co-Authored-By` line only.
 - Update counts from the commit the app was built from (`ShepitCommit` in its Info.plist, `+` =
