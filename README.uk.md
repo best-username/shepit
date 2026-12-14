@@ -59,7 +59,26 @@ Shepit записує співрозмовників і за замовчува�
 
 ## Встановлення
 
-Mac на Apple Silicon, macOS 15+, [Homebrew](https://brew.sh).
+Mac на Apple Silicon, macOS 15+, [Homebrew](https://brew.sh). Два способи, застосунок той самий.
+
+**Через Homebrew** (застосунок збирається з сирців на твоєму Маку; підпис Apple Developer не потрібен):
+
+```
+brew install best-username/tap/shepit
+shepit-setup
+call --test
+```
+
+`brew install` збирає Shepit і LocalVQE та ставить `whisper.cpp`, `uv` і `jq`. У домашню теку Homebrew
+писати не може, тому решту робить `shepit-setup`: один раз качає моделі (~900 МБ, з перевіркою sha256)
+у `~/Library/Application Support/Shepit/models`, кладе застосунок у `~/Applications`, а при переході з
+git-встановлення забирає його моделі замість нового завантаження (дозволи теж лишаються: той самий
+id застосунку і те саме місце). Оновлення — `brew upgrade shepit`: Shepit перейде на нову версію, коли
+запуститься наступного разу, або через «Про Shepit» → «Оновити», але не під час запису.
+`brew uninstall shepit` лишає дзвінки, моделі й налаштування; на наступному запуску Shepit
+запропонує перенести себе в Кошик.
+
+**З git**:
 
 ```
 git clone -b stable https://github.com/best-username/shepit.git && cd shepit && ./install.sh
@@ -76,7 +95,7 @@ call --test
 налаштування. Саммарі за замовчуванням пише те, що встановлено: [Claude Code](https://claude.com/claude-code),
 інакше Codex (зокрема вбудований у застосунок ChatGPT), інакше нікого — лише транскрипт; див. «Налаштування».
 
-Оновлення: Shepit сам перевіряє раз на день; коли є нове, у меню з'являється «Є оновлення Shepit…» → «Оновити» (`git pull` + `./install.sh`). Те саме руками: `git pull && ./install.sh`. Не під час запису — `build.sh` відмовиться.
+Оновлення git-встановлення: Shepit сам перевіряє раз на день; коли є нове, у меню з'являється «Є оновлення Shepit…» → «Оновити» (`git pull` + `./install.sh`). Те саме руками: `git pull && ./install.sh`. Не під час запису — `build.sh` відмовиться.
 
 ## Користування
 
@@ -110,7 +129,7 @@ call --test
 автозапис, автозапуск, тека, мова), Історія (усі дзвінки: відкрити саммарі чи транскрипт, обробити ще раз
 те, що впало), Моделі (Whisper large-v3 turbo за замовчуванням або повна large-v3: у ~2,5 раза
 повільніша; завантаження з перевіркою sha256), Саммарі, Розширене (автостоп після тиші, ліміт годин, глосарій), Про Shepit
-(версія й оновлення: `git pull` + `install.sh` однією кнопкою). Головне:
+(версія й оновлення однією кнопкою: `git pull` + `install.sh`, або через Homebrew — `shepit-setup`). Головне:
 
 - **Тека** дзвінків (за замовчуванням `~/Calls`). Старі дзвінки лишаються, де були;
   `glossary.md` копіюється в нову теку.
@@ -186,14 +205,15 @@ Shepit: System Settings → General → Language & Region → Applications → S
 ## Розробка
 
 Як влаштовано, як збирати й тестувати, де логи й пастки — у [AGENTS.md](AGENTS.md) (для агентів:
-Claude Code читає його через `CLAUDE.md`, Codex — напряму). Зміни йдуть через pull request у `main`: [CONTRIBUTING.md](CONTRIBUTING.md); встановлення стежать за `stable`, а реліз переносить туди `main`: `git push origin main:stable` і тег `vX.Y`.
+Claude Code читає його через `CLAUDE.md`, Codex — напряму). Зміни йдуть через pull request у `main`: [CONTRIBUTING.md](CONTRIBUTING.md); встановлення стежать за `stable`, а реліз переносить туди `main`: `git push origin main:stable` і тег `vX.Y`; тег також публікує `homebrew/shepit.rb` у тап (`.github/workflows/homebrew.yml`).
 README є англійською (`README.md`) і українською (`README.uk.md`): зміни — в обох.
 
 ## Перевірки
 
 `tests/test_pipeline.sh`, `tests/test_call.sh`, `tests/test_install.sh`, `python3 tests/test_l10n.py`, `uv run --no-project --python 3.12 --with numpy python merge.py --selftest`,
 `uv run --no-project --python 3.12 --with numpy python clean.py --selftest`,
-`~/Applications/Shepit.app/Contents/MacOS/Shepit --selftest`.
+`~/Applications/Shepit.app/Contents/MacOS/Shepit --selftest`. Формула Homebrew зі справжнім Homebrew
+(встановлення, оновлення, видалення, повторне встановлення; ~5 хв, вручну): `tests/test_homebrew.sh`.
 
 ## Відомі обмеження
 

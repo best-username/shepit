@@ -1,5 +1,5 @@
 # Shepit's Homebrew formula: the source of the one in best-username/homebrew-tap, where
-# .github/workflows/homebrew.yml copies it with the release's url and sha256 (see homebrew/README.md).
+# .github/workflows/homebrew.yml copies it with the release's url and sha256 (AGENTS.md → Homebrew).
 class Shepit < Formula
   desc "Menu-bar call recorder: records, transcribes on the Mac and writes a summary"
   homepage "https://github.com/best-username/shepit"

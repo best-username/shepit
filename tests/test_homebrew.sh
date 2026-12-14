@@ -64,7 +64,9 @@ check_keg() {
 echo "== install 0.5 (fully qualified: trusts only this formula)"
 release 0.5
 brew install --build-from-source "$F" > "$T/install.log" 2>&1 || { tail -40 "$T/install.log"; fail "install"; }
-grep -q "Trusted formula $F" "$T/install.log" || fail "install did not trust the formula by itself"
+if brew help trust >/dev/null 2>&1; then   # Homebrew 6+: tap trust
+  grep -q "Trusted formula $F" "$T/install.log" || fail "install did not trust the formula by itself"
+fi
 grep -q "shepit-setup" "$T/install.log" || fail "no caveats"
 check_keg
 [ "$(readlink "$OPT")" = ../Cellar/shepit/0.5 ] || fail "opt -> $(readlink "$OPT")"
