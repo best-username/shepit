@@ -36,6 +36,7 @@ enum Settings {
         env["CALLS_DIR"] = callsDir(defaults).path
         env["CALLREC_LANG"] = defaults.string(forKey: "language") ?? defaultLanguage
         env["CALLREC_MODEL"] = WhisperModel.selected(defaults).path.path
+        env["CALLREC_MODELS"] = Paths.models.path
         env["CALLREC_DIARIZE"] = defaults.bool(forKey: "diarize") ? "on" : "off"  // off by default
         let summary = defaults.string(forKey: "summary") ?? defaultSummary()
         // The settings find the CLIs (also inside the ChatGPT app); the pipeline uses the same ones.
@@ -125,7 +126,7 @@ enum Keychain {
 
 // MARK: - Models
 
-/// The Whisper models the app offers; files live in <repo>/models, as install.sh puts them.
+/// The Whisper models the app offers; files live in Paths.models, where install.sh puts them.
 struct WhisperModel: Identifiable {
     let file: String
     let name: String
@@ -133,7 +134,7 @@ struct WhisperModel: Identifiable {
     let bytes: Int64
     let sha256: String
     var id: String { file }
-    var path: URL { Paths.repo.appendingPathComponent("models/\(file)") }
+    var path: URL { Paths.models.appendingPathComponent(file) }
     var url: URL { URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/\(file)")! }
     var installed: Bool { FileManager.default.fileExists(atPath: path.path) }
 
@@ -278,7 +279,9 @@ final class History: ObservableObject {
 
 // MARK: - Updates
 
-/// The app is installed from a git clone: an update is `git pull` + `build.sh`.
+/// Installed from a git clone, an update is `git pull` + `install.sh`. Installed with Homebrew,
+/// `brew upgrade shepit` builds the new version beside this copy; an update is `shepit-setup`,
+/// which puts that build in place of this one (and downloads what the new version needs).
 final class Updater: ObservableObject {
     enum State: Equatable { case unknown, checking, upToDate, available(Int), updating, failed(String) }
     @Published var state = State.unknown
@@ -295,6 +298,18 @@ final class Updater: ObservableObject {
 
     func check() {
         guard state != .updating else { return }  // the daily check would end the folder lock and the progress
+        if let brew = Paths.homebrew {
+            let newer = Self.brewHasNewer(own: Bundle.main.executableURL,
+                                          brew: brew.appendingPathComponent("Shepit.app/Contents/MacOS/Shepit"))
+            state = newer ? .available(0) : .upToDate
+            if newer && UserDefaults.standard.string(forKey: "notifiedUpdate") != "homebrew" {
+                UserDefaults.standard.set("homebrew", forKey: "notifiedUpdate")
+                onNewVersion?(0)
+            } else if !newer {
+                UserDefaults.standard.removeObject(forKey: "notifiedUpdate")
+            }
+            return
+        }
         state = .checking
         // The commit this app was built from (build.sh; "+" marks local edits). Unknown → "-".
         let build = ((Bundle.main.object(forInfoDictionaryKey: "ShepitCommit") as? String) ?? "").filter(\.isHexDigit)
@@ -340,14 +355,19 @@ final class Updater: ObservableObject {
         progress = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.step = Self.lastStep((try? String(contentsOf: Self.installLog, encoding: .utf8)) ?? "")
         }
-        let script = """
+        // Homebrew: brew upgrade has built the new version already; shepit-setup ($1) is install.sh.
+        let setup = Paths.homebrew?.appendingPathComponent("bin/shepit-setup").path
+        let pull = setup != nil ? "" : """
             changed="$(git status --porcelain --untracked-files=no | cut -c4- | tr '\\n' ' ')"
             [ -z "$changed" ] || { echo "\(Self.localChanges) $changed"; exit 3; }
             git pull --ff-only -q || exit
-            mkdir -p "\(Self.installLog.deletingLastPathComponent().path)"
-            ./install.sh > "\(Self.installLog.path)" 2>&1 || { echo "\(Self.installFailed)"; tr '\\r' '\\n' < "\(Self.installLog.path)" | tail -n 20; exit 1; }
+
             """
-        run(script) { ok, out in
+        let script = pull + """
+            mkdir -p "\(Self.installLog.deletingLastPathComponent().path)"
+            \(setup == nil ? "./install.sh" : "\"$1\"") > "\(Self.installLog.path)" 2>&1 || { echo "\(Self.installFailed)"; tr '\\r' '\\n' < "\(Self.installLog.path)" | tail -n 20; exit 1; }
+            """
+        run(script, args: setup.map { [$0] } ?? []) { ok, out in
             self.progress?.invalidate()
             self.step = nil
             // Success ends with build.sh quitting this app; still running means the restart did not happen.
@@ -387,10 +407,17 @@ final class Updater: ObservableObject {
             ?? String(localized: "see \(log.path)")
     }
 
-    private func run(_ script: String, done: @escaping (Bool, String) -> Void) {
+    /// Homebrew built a Shepit other than this one (an upgrade or a reinstall): the files differ.
+    /// Both are ad-hoc signed builds, so the bytes are the only version there is.
+    static func brewHasNewer(own: URL?, brew: URL) -> Bool {
+        guard let theirs = try? Data(contentsOf: brew, options: .mappedIfSafe) else { return false }
+        return own.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) } != theirs
+    }
+
+    private func run(_ script: String, args: [String] = [], done: @escaping (Bool, String) -> Void) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        process.arguments = ["-c", script]
+        process.arguments = ["-c", script, "shepit-update"] + args
         process.currentDirectoryURL = Paths.repo
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -733,7 +760,11 @@ private struct AboutTab: View {
                 } else if updater.recording, case .available = updater.state {
                     Text("Update after the call: a recording is in progress").font(.caption).foregroundStyle(.secondary)
                 }
-                note("Installed from git: an update is git pull and ./install.sh (installs what is new and rebuilds). Checks by itself once a day. Never updates during a recording.")
+                if Paths.homebrew != nil {
+                    note("Installed with Homebrew: update it with brew upgrade shepit. Shepit then switches to the new version when it starts, or when you press Update. Never updates during a recording.")
+                } else {
+                    note("Installed from git: an update is git pull and ./install.sh (installs what is new and rebuilds). Checks by itself once a day. Never updates during a recording.")
+                }
             }
         }
         .formStyle(.grouped)
@@ -744,6 +775,7 @@ private struct AboutTab: View {
         case .unknown: String(localized: "Not checked yet")
         case .checking: String(localized: "Checking…")
         case .upToDate: String(localized: "Latest version")
+        case .available(0): String(localized: "Homebrew has installed a new version: Update restarts Shepit with it")
         case .available(let n): String(localized: "Update available (\(n) new commits)")
         case .updating: String(localized: "Updating… the app will restart")
         case .failed(let why): why
@@ -764,7 +796,7 @@ private struct ModelsTab: View {
                 if let error = store.error { Text(error).foregroundStyle(.red) }
             }
             Section {
-                note("Models live in \((Paths.repo.path as NSString).abbreviatingWithTildeInPath)/models. A model applies from the next call; to redo an old one, delete its transcript.txt and press «Process again» in History.")
+                note("Models live in \((Paths.models.path as NSString).abbreviatingWithTildeInPath). A model applies from the next call; to redo an old one, delete its transcript.txt and press «Process again» in History.")
             }
         }
         .formStyle(.grouped)

@@ -105,13 +105,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Once a minute after launch (the network may not be up at login), then daily; a new version
         // shows in the menu and, once per version, as a notification.
         updater.onNewVersion = { [weak self] n in
-            self?.notify(String(localized: "Shepit update available (\(n) new commits): see the menu"))
+            self?.notify(n == 0 ? String(localized: "Homebrew has installed a new Shepit: restart it from the menu")
+                                : String(localized: "Shepit update available (\(n) new commits): see the menu"))
         }
+        if Paths.homebrew != nil { startFromHomebrew() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
             self?.updater.check()
             self?.updateTimer = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { _ in self?.updater.check() }
         }
         refresh()
+    }
+
+    /// Installed with Homebrew. After `brew upgrade` this copy is the old version: nothing records
+    /// yet, so the new build goes in place now (build.sh refuses if a recording has started). After
+    /// `brew uninstall` the pipeline is gone: say so and offer to remove this copy; the calls, the
+    /// models and the settings stay.
+    private func startFromHomebrew() {
+        if !FileManager.default.fileExists(atPath: Paths.pipeline.path) {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Shepit was removed from Homebrew")
+            alert.informativeText = String(localized: "Calls are recorded but no longer processed. Your calls, models and settings stay. To keep Shepit, run brew install best-username/tap/shepit and shepit-setup; to remove it, move it to the Trash.")
+            alert.addButton(withTitle: String(localized: "Move to Trash"))
+            alert.addButton(withTitle: String(localized: "Keep"))
+            NSApp.activate(ignoringOtherApps: true)
+            if alert.runModal() == .alertFirstButtonReturn {
+                try? SMAppService.mainApp.unregister()
+                NSWorkspace.shared.recycle([Bundle.main.bundleURL]) { _, _ in NSApp.terminate(nil) }
+            }
+            return
+        }
+        updater.check()
+        if case .available = updater.state { updater.update() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -459,7 +483,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func refresh() {
         if updater.recording != (recorder != nil) { updater.recording = recorder != nil }
         if case .available(let n) = updater.state {
-            updateItem.title = String(localized: "Shepit update available (\(n) new commits)…")
+            updateItem.title = n == 0 ? String(localized: "Restart Shepit with the new version…")
+                                      : String(localized: "Shepit update available (\(n) new commits)…")
             updateItem.isHidden = false
         } else {
             updateItem.isHidden = true
