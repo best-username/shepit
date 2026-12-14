@@ -91,6 +91,9 @@ else
   # item and callrec:// carry over. Refused during a recording, like build.sh.
   say "$(t "Застосунок у ~/Applications" "The app, in ~/Applications")"
   "$HERE/build.sh" --install "$BREW/Shepit.app"
+  # Only this copy opens callrec:// links, not the build left in Homebrew's folder.
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+    -u "$(cd -P "$BREW/Shepit.app" && pwd)" 2>/dev/null || true
 fi
 
 say "$(t "Готово" "Done")"

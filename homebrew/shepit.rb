@@ -10,8 +10,8 @@ class Shepit < Formula
 
   depends_on "cmake" => :build
   depends_on arch: :arm64
-  depends_on macos: :sequoia
   depends_on "jq"
+  depends_on macos: :sequoia
   depends_on "uv"
   depends_on "whisper.cpp"
 
@@ -46,14 +46,14 @@ class Shepit < Formula
     end
     resource("localvqe-model").stage { (libexec/"models").install Dir["*.gguf"] }
 
-    libexec.install %w[process-call.sh install.sh build.sh call merge.py clean.py diarize.py
-                       fix-prompt.md summary-prompt.md]
-
     # Built here, ad-hoc signed with the same bundle id and designated requirement as a git install,
     # so the macOS permissions carry over. It runs the pipeline from opt_libexec, a stable path.
     ENV["SHEPIT_HOMEBREW"] = opt_prefix
     ENV["SHEPIT_COMMIT"] = "Homebrew"
     system "./build.sh", "--bundle", prefix
+
+    libexec.install %w[process-call.sh install.sh build.sh call merge.py clean.py diarize.py
+                       fix-prompt.md summary-prompt.md]
 
     bin.install_symlink libexec/"call"
     (bin/"shepit-setup").write_env_script opt_libexec/"install.sh", SHEPIT_HOMEBREW: opt_prefix
@@ -73,11 +73,13 @@ class Shepit < Formula
     EOS
   end
 
+  # `Shepit --selftest` needs the window server, which the test sandbox denies; tests/test_homebrew.sh
+  # runs it on the installed keg.
   test do
     app = prefix/"Shepit.app"
-    assert_match "selftest: OK", shell_output("#{app}/Contents/MacOS/Shepit --selftest")
     assert_match 'designated => identifier "local.callrecorder"', shell_output("codesign -d -r- #{app} 2>&1")
-    assert_match opt_libexec.to_s, shell_output("/usr/libexec/PlistBuddy -c 'Print :CallRecorderRepo' #{app}/Contents/Info.plist")
+    plist = app/"Contents/Info.plist"
+    assert_match opt_libexec.to_s, shell_output("/usr/libexec/PlistBuddy -c 'Print :CallRecorderRepo' #{plist}")
     assert_path_exists libexec/"models/liblocalvqe.dylib"
     assert_path_exists libexec/"models/localvqe-v1.4-aec-200K-f32.gguf"
   end
