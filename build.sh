@@ -31,7 +31,9 @@ codesign --force --sign - --identifier local.callrecorder \
   -r='designated => identifier "local.callrecorder"' "$OUT"
 
 no_recording
-pkill -x Shepit 2>/dev/null || true
+# -a: the in-app update runs this script as the app's child, and pkill skips its own ancestors
+# without -a, so the old app would stay up and `open` below would only bring it to the front.
+pkill -a -x Shepit 2>/dev/null || true
 pkill -x CallRecorder 2>/dev/null || true  # the app before the rename
 mkdir -p "$HOME/Applications"
 rm -rf "$DEST" "$HOME/Applications/CallRecorder.app"

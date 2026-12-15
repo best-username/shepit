@@ -288,6 +288,7 @@ final class Updater: ObservableObject {
     enum State: Equatable { case unknown, checking, upToDate, available(Int), updating, failed(String) }
     @Published var state = State.unknown
     static let log = Paths.home.appendingPathComponent("Library/Logs/Shepit-update.log")
+    static let installLog = Paths.home.appendingPathComponent("Library/Logs/Shepit-install.log")
     /// Called once per new version on origin (not on every daily check) with the number of new commits.
     var onNewVersion: ((Int) -> Void)?
 
@@ -326,12 +327,15 @@ final class Updater: ObservableObject {
     /// what is there, then build.sh quits this app and opens the new build; refused mid-recording.
     /// Local edits in the clone (an agent fixing the install, say) make `git pull` stop with
     /// "Aborting": checked first, so the window names the files instead.
+    /// install.sh writes to its own log, not to this app's pipe: build.sh quits the app halfway
+    /// through, and the rest of install.sh would die writing to the closed pipe (SIGPIPE).
     func update() {
         state = .updating
         let script = """
             changed="$(git status --porcelain --untracked-files=no | cut -c4- | tr '\\n' ' ')"
             [ -z "$changed" ] || { echo "\(Self.localChanges) $changed"; exit 3; }
-            git pull --ff-only -q && ./install.sh
+            git pull --ff-only -q || exit
+            ./install.sh > "\(Self.installLog.path)" 2>&1 || { tail -n 20 "\(Self.installLog.path)"; exit 1; }
             """
         run(script) { ok, out in
             if !ok { self.state = .failed(Self.failure(out)) }
