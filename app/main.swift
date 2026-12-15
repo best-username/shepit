@@ -185,6 +185,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             writeCurrent(recorder.folder, request: request)
             return
         }
+        if isBuilding() {
+            // Auto mode records the call anyway: the new build sees the call app on the mic and starts.
+            NSLog("Shepit: not recording, a new build is replacing this app (req=\(request))")
+            notify(String(localized: "Not recording: Shepit is restarting for an update. Start again in a few seconds"))
+            return
+        }
         let base = test ? FileManager.default.temporaryDirectory : Paths.calls
         guard let folder = try? makeCallFolder(in: base, now: Date(), name: name) else {
             NSLog("Shepit: cannot create a folder in \(base.path)")

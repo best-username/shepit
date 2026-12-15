@@ -222,6 +222,13 @@ func runSelftest() {
     precondition(entries.map(\.title) == [String(localized: "Untitled"), String(localized: "Untitled"), "SLA синк"], "history: \(entries.map(\.title))")
     precondition(entries[1].failed && !entries[0].failed && entries[2].hasSummary && !entries[2].hasTranscript)
 
+    // No recording starts while build.sh replaces the app; a marker over a minute old is a leftover.
+    let marker = base.appendingPathComponent(".building")
+    precondition(!isBuilding(marker), "building: no marker")
+    try! "".write(to: marker, atomically: true, encoding: .utf8)
+    precondition(isBuilding(marker), "building: fresh marker")
+    precondition(!isBuilding(marker, now: Date().addingTimeInterval(120)), "building: stale marker")
+
     // The status timer keeps ticking while the menu is open (event-tracking run loop mode).
     _ = NSApplication.shared  // makes event tracking one of the common modes, as in the app
     var ticks = 0
