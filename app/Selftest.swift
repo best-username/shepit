@@ -200,8 +200,12 @@ func runSelftest() {
     precondition(number != nil && fileNumber(named) == number)
 
     // Browsers: only a call open in a tab counts.
+    for helper in ["com.google.Chrome.helper", "com.microsoft.edgemac.helper"] {
+        precondition(callAppPrefixes.contains(where: { helper.hasPrefix($0) }), helper)
+        precondition(browsers.contains(where: { helper.hasPrefix($0.key) }), helper)
+    }
     for url in ["https://meet.google.com/abc-defg-hij", "https://meet.google.com/abc-defg-hij?authuser=1",
-                "https://teams.microsoft.com/v2/", "https://app.zoom.us/wc/123456789/join", "https://us05web.zoom.us/wc/1/start"] {
+                "https://teams.microsoft.com/v2/", "https://teams.cloud.microsoft/", "https://app.zoom.us/wc/123456789/join", "https://us05web.zoom.us/wc/1/start"] {
         precondition(isCallURL(url), url)
     }
     for url in ["https://chatgpt.com/c/123", "https://meet.google.com/landing", "https://meet.google.com/",

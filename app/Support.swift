@@ -195,7 +195,7 @@ func writeSilence(_ file: AVAudioFile, format: AVAudioFormat, frames: Int) {
 let callAppPrefixes = [
     "com.google.Chrome", "com.apple.WebKit.GPU", "us.zoom.xos", "com.microsoft.teams",
     "com.tinyspeck.slackmacgap", "com.apple.FaceTime", "com.tdesktop.Telegram", "ru.keepcoder.Telegram",
-    "net.whatsapp.WhatsApp", "com.hnc.Discord", "com.cisco.webexmeetingsapp",
+    "net.whatsapp.WhatsApp", "com.hnc.Discord", "com.cisco.webexmeetingsapp", "com.microsoft.edgemac",
 ]
 
 /// A mic in a browser is a call only with a call open in a tab: ChatGPT voice, dictation and the
@@ -203,6 +203,7 @@ let callAppPrefixes = [
 let browsers = [
     "com.google.Chrome": (name: "Google Chrome", bundle: "com.google.Chrome"),
     "com.apple.WebKit.GPU": (name: "Safari", bundle: "com.apple.Safari"),
+    "com.microsoft.edgemac": (name: "Microsoft Edge", bundle: "com.microsoft.edgemac"),
 ]
 
 /// A Meet meeting (not its start page), Teams on the web, Zoom's web client.
@@ -210,7 +211,7 @@ func isCallURL(_ string: String) -> Bool {
     guard let url = URLComponents(string: string), let host = url.host?.lowercased() else { return false }
     switch host {
     case "meet.google.com": return url.path.range(of: #"^/[a-z]{3}-[a-z]{4}-[a-z]{3}"#, options: .regularExpression) != nil
-    case "teams.microsoft.com", "teams.live.com": return true
+    case "teams.microsoft.com", "teams.cloud.microsoft", "teams.live.com": return true
     default: return (host == "zoom.us" || host.hasSuffix(".zoom.us")) && url.path.contains("/wc/")
     }
 }
