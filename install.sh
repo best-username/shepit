@@ -4,7 +4,9 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 M="$HERE/models"
-say() { printf '\n== %s\n' "$*"; }
+# Steps are numbered ("== 3/8 ..."): the in-app update shows them as its progress (Updater.lastStep).
+STEPS="$(grep -c '^say ' "$0")" STEP=0
+say() { STEP=$((STEP + 1)); printf '\n== %s/%s %s\n' "$STEP" "$STEPS" "$*"; }
 # Messages in the language of Shepit's UI: the first of uk/en among the app's own, else the system's,
 # preferred languages (what macOS picks for the app), else English.
 UK="$({ defaults read local.callrecorder AppleLanguages 2>/dev/null || defaults read -g AppleLanguages 2>/dev/null; } \

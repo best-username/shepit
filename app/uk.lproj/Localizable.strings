@@ -137,3 +137,8 @@
 "Write again" = "Написати заново";
 "Write a summary after every call" = "Писати саммарі після кожного дзвінка";
 "Off: after a call only the transcript is made, without the fix of names and terms either, and no tokens are spent. A summary is written when you ask for it: menu → Calls…, Make summary." = "Вимкнено: після дзвінка робиться лише транскрипт, без виправлення імен і термінів, токени не витрачаються. Саммарі пишеться, коли попросиш: меню → Дзвінки…, «Зробити саммарі».";
+"The new version is installed, but Shepit did not restart: quit it from the menu and open it again" = "Нову версію встановлено, але Shepit не перезапустився: закрий його з меню й відкрий знову";
+"Step %lld of %lld: %@" = "Крок %lld з %lld: %@";
+"Downloading the update" = "Завантажую оновлення";
+"Update after the call: a recording is in progress" = "Оновлення — після дзвінка: зараз іде запис";
+"Shepit updated: %@ → %@" = "Shepit оновлено: %@ → %@";

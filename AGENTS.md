@@ -53,7 +53,7 @@ A new behaviour gets a scenario in `tests/test_pipeline.sh` (shell) or a check i
 | `app/Info.plist` | bundle name Shepit, usage strings (mic, system audio, Apple Events), localizations en + uk |
 | `app/uk.lproj/`, `app/en.lproj/` | UI translations; `build.sh` copies them into the bundle |
 | `build.sh` | `swiftc` → ad-hoc codesign → `~/Applications/Shepit.app`, writes repo path + commit into Info.plist |
-| `install.sh` | one-step setup on a new Mac; also what the in-app updater runs after `git pull --ff-only` |
+| `install.sh` | one-step setup on a new Mac; also what the in-app updater runs after `git pull --ff-only`; its numbered steps (`== 3/8 …`) are the updater's progress bar |
 | `call` | CLI front: sends `callrec://` URLs, waits for `<calls>/.current`, tails the call's `log.txt` |
 | `process-call.sh` | the pipeline (below) |
 | `merge.py`, `clean.py` | segment merge to stereo; echo cancel (LocalVQE) and levelling |
