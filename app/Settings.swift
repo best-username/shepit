@@ -287,7 +287,14 @@ final class History: ObservableObject {
 final class Updater: ObservableObject {
     enum State: Equatable { case unknown, checking, upToDate, available(Int), updating, failed(String) }
     @Published var state = State.unknown
+    /// The install.sh step running now, from its log; nil before the first one (git pull).
+    @Published var step: Step?
+    /// Set by the app: no update starts during a recording.
+    @Published var recording = false
+    struct Step: Equatable { let n: Int, total: Int, title: String }
+    private var progress: Timer?
     static let log = Paths.home.appendingPathComponent("Library/Logs/Shepit-update.log")
+    static let installLog = Paths.home.appendingPathComponent("Library/Logs/Shepit-install.log")
     /// Called once per new version on origin (not on every daily check) with the number of new commits.
     var onNewVersion: ((Int) -> Void)?
 
@@ -326,16 +333,40 @@ final class Updater: ObservableObject {
     /// what is there, then build.sh quits this app and opens the new build; refused mid-recording.
     /// Local edits in the clone (an agent fixing the install, say) make `git pull` stop with
     /// "Aborting": checked first, so the window names the files instead.
+    /// install.sh writes to its own log, not to this app's pipe: build.sh quits the app halfway
+    /// through, and the rest of install.sh would die writing to the closed pipe (SIGPIPE).
     func update() {
+        guard !recording else { return }
         state = .updating
+        step = nil
+        try? "".write(to: Self.installLog, atomically: true, encoding: .utf8)  // no steps of the last run
+        progress = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.step = Self.lastStep((try? String(contentsOf: Self.installLog, encoding: .utf8)) ?? "")
+        }
         let script = """
             changed="$(git status --porcelain --untracked-files=no | cut -c4- | tr '\\n' ' ')"
             [ -z "$changed" ] || { echo "\(Self.localChanges) $changed"; exit 3; }
-            git pull --ff-only -q && ./install.sh
+            git pull --ff-only -q || exit
+            ./install.sh > "\(Self.installLog.path)" 2>&1 || { tail -n 20 "\(Self.installLog.path)"; exit 1; }
             """
         run(script) { ok, out in
-            if !ok { self.state = .failed(Self.failure(out)) }
+            self.progress?.invalidate()
+            self.step = nil
+            // Success ends with build.sh quitting this app; still running means the restart did not happen.
+            self.state = .failed(ok ? String(localized: "The new version is installed, but Shepit did not restart: quit it from the menu and open it again")
+                                    : Self.failure(out))
         }
+    }
+
+    /// The last "== n/total title" line install.sh printed.
+    static func lastStep(_ log: String) -> Step? {
+        log.split(separator: "\n").reversed().lazy.compactMap { line -> Step? in
+            guard line.hasPrefix("== ") else { return nil }
+            let parts = line.dropFirst(3).split(separator: " ", maxSplits: 1)
+            let nums = parts.first?.split(separator: "/").compactMap { Int($0) } ?? []
+            guard nums.count == 2, parts.count == 2 else { return nil }
+            return Step(n: nums[0], total: nums[1], title: String(parts[1]))
+        }.first
     }
 
     static let localChanges = "local changes:"
@@ -676,11 +707,24 @@ private struct AboutTab: View {
                     Text(status)
                     Spacer()
                     if case .available = updater.state {
-                        Button("Update") { updater.update() }
+                        Button("Update") { updater.update() }.disabled(updater.recording)
                     } else {
                         Button("Check") { updater.check() }
                             .disabled(updater.state == .checking || updater.state == .updating)
                     }
+                }
+                if updater.state == .updating {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let step = updater.step {
+                            ProgressView(value: Double(step.n), total: Double(max(step.total, step.n)))
+                            Text("Step \(step.n) of \(step.total): \(step.title)").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            ProgressView()
+                            Text("Downloading the update").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                } else if updater.recording, case .available = updater.state {
+                    Text("Update after the call: a recording is in progress").font(.caption).foregroundStyle(.secondary)
                 }
                 note("Installed from git: an update is git pull and ./install.sh (installs what is new and rebuilds). Checks by itself once a day. Never updates during a recording.")
             }
