@@ -384,4 +384,24 @@ grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || 
 [ ! -e "$D/.tmp" ] || fail "diarization: .tmp left behind"
 ! ls "$D"/*.wav >/dev/null 2>&1 || fail "diarization: wav files left behind"
 
+# 24. Installed with Homebrew: process-call.sh runs from a copy of its keg, so a `brew upgrade` that
+# deletes the old keg mid-run (here: Whisper deletes it) does not break the steps after it (the
+# summary reads summary-prompt.md); the downloaded models come from CALLREC_MODELS; the copy goes.
+KEG="$T/Cellar/shepit/0.5"
+mkdir -p "$KEG/libexec/models" "$T/opt" "$T/brew-tmp"
+cp "$HERE"/{process-call.sh,merge.py,clean.py,diarize.py,fix-prompt.md,summary-prompt.md} "$KEG/libexec/"
+cp "$HERE"/models/{liblocalvqe.dylib,localvqe-v1.4-aec-200K-f32.gguf} "$KEG/libexec/models/"
+ln -s ../Cellar/shepit/0.5 "$T/opt/shepit"
+printf '#!/bin/bash\necho "$*" >> "%s/whisper-args"\nrm -rf "%s"\nexec "%s" "$@"\n' "$T" "$KEG" "$WHISPER_BIN" > "$T/upgrading-whisper"
+chmod +x "$T/upgrading-whisper"
+make_call 2026-10-17-0600
+D="$CALLS_DIR/2026-10-17-0600"
+TMPDIR="$T/brew-tmp" WHISPER_BIN="$T/upgrading-whisper" CALLREC_MODELS="$T/user-models" \
+  "$T/opt/shepit/libexec/process-call.sh" "$D" > "$T/run24.log" 2>&1 || { cat "$T/run24.log"; fail "homebrew run"; }
+[ ! -e "$KEG" ] || fail "homebrew: the fake upgrade did not delete the keg"
+ls -d "$CALLS_DIR"/2026-10-17-0600-sla-test-call >/dev/null 2>&1 || { cat "$T/run24.log"; fail "homebrew: no summary after the keg went"; }
+grep -q -- "$T/user-models/ggml-large-v3-turbo-q8_0.bin" "$T/whisper-args" || fail "homebrew: Whisper model not from CALLREC_MODELS"
+grep -q -- "$T/user-models/ggml-silero-v5.1.2.bin" "$T/whisper-args" || fail "homebrew: VAD model not from CALLREC_MODELS"
+[ -z "$(ls -A "$T/brew-tmp")" ] || fail "homebrew: pipeline copy left in TMPDIR: $(ls "$T/brew-tmp")"
+
 echo "test_pipeline: OK"

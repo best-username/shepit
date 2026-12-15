@@ -11,6 +11,16 @@ enum Paths {
     static let repo = (Bundle.main.object(forInfoDictionaryKey: "CallRecorderRepo") as? String)
         .map { URL(fileURLWithPath: $0) } ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)  // a swiftc check build
     static let pipeline = repo.appendingPathComponent("process-call.sh")
+    /// Installed with Homebrew: its stable prefix (build.sh writes ShepitHomebrew, e.g. /opt/homebrew/opt/shepit),
+    /// whose Shepit.app is the newest build and whose libexec is the repo. Nil for a git clone.
+    static let homebrew = (Bundle.main.object(forInfoDictionaryKey: "ShepitHomebrew") as? String).map { URL(fileURLWithPath: $0) }
+    static var models: URL { models(homebrew: homebrew != nil, repo: repo) }
+
+    /// Downloaded models: in the clone for a git install; for Homebrew outside its versioned folders,
+    /// so an upgrade or a reinstall downloads nothing again.
+    static func models(homebrew: Bool, repo: URL, home: URL = home) -> URL {
+        homebrew ? home.appendingPathComponent("Library/Application Support/Shepit/models") : repo.appendingPathComponent("models")
+    }
 }
 
 /// A call name from a URL made safe for a folder name: lowercase letters (any script), digits

@@ -142,6 +142,18 @@ func runSelftest() {
     precondition(Updater.behind(head: 0, sinceBuild: 0) == 0)
     precondition(Updater.behind(head: 0, sinceBuild: nil) == 1)
     precondition(Updater.behind(head: 4, sinceBuild: nil) == 4)
+    // Homebrew: the models live outside the versioned keg; a git clone keeps them in models/.
+    let repo = URL(fileURLWithPath: "/r"), home = URL(fileURLWithPath: "/h")
+    precondition(Paths.models(homebrew: false, repo: repo, home: home).path == "/r/models")
+    precondition(Paths.models(homebrew: true, repo: repo, home: home).path == "/h/Library/Application Support/Shepit/models")
+    // Homebrew has a newer build when its executable differs from this one; none at all is no update.
+    let builds = base.appendingPathComponent("builds")
+    try! FileManager.default.createDirectory(at: builds, withIntermediateDirectories: true)
+    let (mine, same, other) = (builds.appendingPathComponent("a"), builds.appendingPathComponent("b"), builds.appendingPathComponent("c"))
+    try! Data("v1".utf8).write(to: mine); try! Data("v1".utf8).write(to: same); try! Data("v2".utf8).write(to: other)
+    precondition(!Updater.brewHasNewer(own: mine, brew: same))
+    precondition(Updater.brewHasNewer(own: mine, brew: other))
+    precondition(!Updater.brewHasNewer(own: mine, brew: builds.appendingPathComponent("gone")))
 
     // What a call starts: the old autoStart switch carries over until a mode is chosen.
     let modes = UserDefaults(suiteName: "shepit-selftest-mode")!

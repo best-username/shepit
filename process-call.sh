@@ -14,6 +14,13 @@ if [ -z "${CALLREC_LOCKED:-}" ]; then
   mkdir -p "$CALLS"
   CALLREC_LOCKED=1 exec /usr/bin/lockf -k "$CALLS/.pipeline.lock" "$0" "$@"
 fi
+# Installed with Homebrew (the files are in a Cellar keg): run from a copy, since `brew upgrade`
+# deletes the old version's files, which would pull them from under a run in progress.
+if [ -z "${CALLREC_SNAPSHOT:-}" ] && case "$(cd -P "$HERE" && pwd)" in */Cellar/*) true ;; *) false ;; esac; then
+  SNAP="$(mktemp -d "${TMPDIR:-/tmp}/shepit-pipeline.XXXXXX")"
+  cp -cR "$HERE/" "$SNAP/" 2>/dev/null || cp -R "$HERE/" "$SNAP/"
+  CALLREC_SNAPSHOT="$SNAP" exec "$SNAP/process-call.sh" "$@"
+fi
 
 DIR="$(cd "${1:?usage: process-call.sh <call-folder>}" && pwd)"
 GLOSSARY="${GLOSSARY:-$CALLS/glossary.md}"
@@ -27,8 +34,11 @@ CODEX_BIN="${CODEX_BIN:-$(command -v codex || echo /opt/homebrew/bin/codex)}"
 # Redo a summary: rm <folder>/summary.md; CALLREC_SUMMARY_EFFORT=max (or CALLREC_SUMMARY_MODEL=opus) process-call.sh <folder>
 SUMMARY_MODEL="${CALLREC_SUMMARY_MODEL:-sonnet}"
 SUMMARY_EFFORT="${CALLREC_SUMMARY_EFFORT:-high}"
-MODEL="${CALLREC_MODEL:-$HERE/models/ggml-large-v3-turbo-q8_0.bin}"   # chosen in the settings (Моделі)
-VAD_MODEL="$HERE/models/ggml-silero-v5.1.2.bin"
+# Downloaded models: <repo>/models for a git install; the app passes ~/Library/Application Support/Shepit/models
+# for Homebrew, where <repo>/models holds only LocalVQE (clean.py), built with the formula.
+export CALLREC_MODELS="${CALLREC_MODELS:-$HERE/models}"
+MODEL="${CALLREC_MODEL:-$CALLREC_MODELS/ggml-large-v3-turbo-q8_0.bin}"   # chosen in the settings (Моделі)
+VAD_MODEL="$CALLREC_MODELS/ggml-silero-v5.1.2.bin"
 DIARIZE="${CALLREC_DIARIZE:-off}"           # on: the others told apart by voice, a language per turn; off: one track per channel
 SHERPA_ONNX=2.0.3                           # diarize.py's sherpa-onnx, pinned (install.sh fetches the same)
 STEP=start
@@ -52,6 +62,7 @@ notify() {
 # failing pipeline or subshell (the summary step) would exit through `set -e` silently.
 on_exit() {
   local rc=$?
+  [ -z "${CALLREC_SNAPSHOT:-}" ] || rm -rf "$CALLREC_SNAPSHOT"
   [ "$rc" -eq 0 ] && return 0
   rm -rf "$DIR/transcript.tmp" "$DIR/transcript.fixed" "$DIR/summary.tmp" "$DIR/.tmp" "$DIR"/*.part
   log "error: $STEP"
