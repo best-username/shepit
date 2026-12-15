@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CoreAudio
 import Foundation
@@ -200,9 +201,11 @@ let callAppPrefixes = [
 
 /// A mic in a browser is a call only with a call open in a tab: ChatGPT voice, dictation and the
 /// like take the mic too. Prefix of the process on the mic → the browser to ask for its tabs.
-let browsers = [
-    "com.google.Chrome": (name: "Google Chrome", bundle: "com.google.Chrome"),
-    "com.apple.WebKit.GPU": (name: "Safari", bundle: "com.apple.Safari"),
+/// `tab` and `url` are the Apple Event codes of a tab and its URL in the browser's scripting dictionary.
+typealias Browser = (name: String, bundle: String, tab: String, url: String)
+let browsers: [String: Browser] = [
+    "com.google.Chrome": (name: "Google Chrome", bundle: "com.google.Chrome", tab: "CrTb", url: "URL "),
+    "com.apple.WebKit.GPU": (name: "Safari", bundle: "com.apple.Safari", tab: "bTab", url: "pURL"),
 ]
 
 /// A Meet meeting (not its start page), Teams on the web, Zoom's web client.
@@ -215,27 +218,52 @@ func isCallURL(_ string: String) -> Bool {
     }
 }
 
-/// URLs of a running browser's open tabs; nil with the AppleScript error number when it refuses
-/// (-1743: Shepit is not allowed to control it, System Settings → Privacy & Security → Automation).
-func browserTabURLs(_ name: String) -> (urls: [String]?, error: Int) {
-    let source = """
-        tell application "\(name)"
-            set out to {}
-            repeat with w in windows
-                repeat with t in tabs of w
-                    try
-                        set end of out to (URL of t as text)
-                    end try
-                end repeat
-            end repeat
-            return out
-        end tell
-        """
-    var error: NSDictionary?
-    guard let result = NSAppleScript(source: source)?.executeAndReturnError(&error), error == nil else {
-        return (nil, error?[NSAppleScript.errorNumber] as? Int ?? 0)
+/// URLs of the open tabs of every running instance of a browser; nil with the error number when
+/// none answers (-1743: Shepit is not allowed to control it, System Settings → Privacy & Security →
+/// Automation). Each instance gets its own Apple Event, addressed by process id: a script that
+/// names the app reaches one instance only (JXA's Application(pid) too), and a second Chrome
+/// (Playwright's, with no windows) hid the call tab in the first one.
+func browserTabURLs(_ browser: Browser) -> (urls: [String]?, error: Int) {
+    func code(_ s: String) -> FourCharCode { s.utf8.reduce(0) { $0 << 8 | FourCharCode($1) } }
+    func every(_ kind: String, of container: NSAppleEventDescriptor) -> NSAppleEventDescriptor {
+        var all = code("all ")
+        return specifier(kind, form: formAbsolutePosition,
+                         NSAppleEventDescriptor(descriptorType: typeAbsoluteOrdinal, bytes: &all, length: 4)!, container)
     }
-    return ((0..<result.numberOfItems).compactMap { result.atIndex($0 + 1)?.stringValue }, 0)
+    func specifier(_ kind: String, form: Int, _ data: NSAppleEventDescriptor,
+                   _ container: NSAppleEventDescriptor) -> NSAppleEventDescriptor {
+        let record = NSAppleEventDescriptor.record()
+        record.setDescriptor(NSAppleEventDescriptor(typeCode: code(kind)), forKeyword: AEKeyword(keyAEDesiredClass))
+        record.setDescriptor(NSAppleEventDescriptor(enumCode: OSType(form)), forKeyword: AEKeyword(keyAEKeyForm))
+        record.setDescriptor(data, forKeyword: AEKeyword(keyAEKeyData))
+        record.setDescriptor(container, forKeyword: AEKeyword(keyAEContainer))
+        return record.coerce(toDescriptorType: typeObjectSpecifier)!
+    }
+    func strings(_ d: NSAppleEventDescriptor) -> [String] {
+        d.descriptorType == typeAEList
+            ? (0..<d.numberOfItems).flatMap { d.atIndex($0 + 1).map(strings) ?? [] }
+            : d.descriptorType == typeUnicodeText || d.descriptorType == typeUTF8Text ? [d.stringValue].compactMap { $0 } : []
+    }
+    // URL of every tab of every window
+    let tabs = every(browser.tab, of: every("cwin", of: .null()))
+    let urls = specifier("prop", form: formPropertyID, NSAppleEventDescriptor(typeCode: code(browser.url)), tabs)
+    var found: [String]?
+    var error = 0
+    for app in NSRunningApplication.runningApplications(withBundleIdentifier: browser.bundle) {
+        let event = NSAppleEventDescriptor(eventClass: AEEventClass(kAECoreSuite), eventID: AEEventID(kAEGetData),
+                                           targetDescriptor: NSAppleEventDescriptor(processIdentifier: app.processIdentifier),
+                                           returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        event.setParam(urls, forKeyword: keyDirectObject)
+        do {
+            let reply = try event.sendEvent(options: [.waitForReply], timeout: 5)
+            let failed = Int(reply.paramDescriptor(forKeyword: keyErrorNumber)?.int32Value ?? 0)
+            guard failed == 0 else { error = failed; continue }
+            found = (found ?? []) + (reply.paramDescriptor(forKeyword: keyDirectObject).map(strings) ?? [])
+        } catch let failure {
+            error = (failure as NSError).code
+        }
+    }
+    return (found, found == nil ? error : 0)
 }
 
 /// Bundle id of a call app that is taking microphone input right now, or nil.

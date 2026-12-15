@@ -414,15 +414,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func callSite(_ bundleID: String) -> String? {
         guard let browser = browsers.first(where: { bundleID.hasPrefix($0.key) })?.value else { return nil }
         if tabCheck.bundle == bundleID, Date().timeIntervalSince(tabCheck.at) < 5 { return tabCheck.site ?? "" }
-        var site: String?
-        // "tell application" would launch a browser that is not running (WebKit.GPU is not only Safari's)
-        if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == browser.bundle }) {
-            let tabs = browserTabURLs(browser.name)
-            site = tabs.urls?.first(where: isCallURL).flatMap { URLComponents(string: $0)?.host }
-            if tabs.error == -1743, !askedForAutomation {
-                askedForAutomation = true
-                notify(String(localized: "Auto-record from \(browser.name) is off: allow Shepit to control \(browser.name) in System Settings → Privacy & Security → Automation"))
-            }
+        // asks running instances only: a browser that is not running is not launched (WebKit.GPU is not only Safari's)
+        let tabs = browserTabURLs(browser)
+        let site = tabs.urls?.first(where: isCallURL).flatMap { URLComponents(string: $0)?.host }
+        if tabs.error == -1743, !askedForAutomation {
+            askedForAutomation = true
+            notify(String(localized: "Auto-record from \(browser.name) is off: allow Shepit to control \(browser.name) in System Settings → Privacy & Security → Automation"))
         }
         tabCheck = (bundleID, Date(), site)
         return site ?? ""
