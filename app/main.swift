@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var watch = CallWatch()
     private var callApp = ""
     /// The last answer to "is a call open in this browser?", reused for 5 s: the check is an AppleScript.
-    private var tabCheck: (bundle: String, at: Date, site: String?) = ("", .distantPast, nil)
+    private var tabChecks: [String: (at: Date, site: String?)] = [:]
     private var askedForAutomation = false
     private let loginItem = NSMenuItem(title: String(localized: "Open at login"), action: #selector(AppDelegate.toggleLogin), keyEquivalent: "")
     /// "When a call starts" and its three modes (Settings.recordMode), each item's representedObject.
@@ -300,11 +300,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func tick() {
-        let onMic = callAppUsingMic()
-        if let onMic { callApp = onMic }
+        // Every call app on the mic that is in a call: a browser only with a call tab (not ChatGPT voice,
+        // dictation, or a browser Shepit may not ask); one without a call does not hide another's call.
+        let calls: [(bundle: String, site: String?)] = callAppsUsingMic().compactMap { holder in
+            let site = callSite(holder)
+            return site == "" ? nil : (holder.bundle, site)
+        }
         guard let recorder else {
-            let site = onMic.flatMap(callSite)
-            if watch.feed(callAppOnMic: onMic != nil && site != "", callLoud: false, recording: false) == .start, !asking {
+            callApp = calls.first?.bundle ?? ""
+            let site = calls.first?.site
+            if watch.feed(callAppOnMic: !calls.isEmpty, callLoud: false, recording: false) == .start, !asking {
                 switch recordMode {
                 case "auto":
                     start(name: nil, request: "", test: false)
@@ -352,8 +357,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             stop()
             return
         }
+        // only the app of this recording keeps it going (started by hand: the first call seen in it)
+        if callApp.isEmpty { callApp = calls.first?.bundle ?? "" }
         let wasReleased = watch.micReleased
-        if !testing, watch.feed(callAppOnMic: onMic != nil, callLoud: dbfs(callPeak) > -40, recording: true) == .stop {
+        if !testing, watch.feed(callAppOnMic: calls.contains { $0.bundle == callApp }, callLoud: dbfs(callPeak) > -40,
+                                recording: true) == .stop {
             appendLog(recorder.folder, "auto-stop: \(CallWatch.stopAfter) с тиші після того, як \(callApp) відпустив мікрофон")
             notify(String(localized: "The call has ended. Recording stopped"))
             stop()
@@ -390,7 +398,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let asked = Date()
         let giveUp = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            if self?.recorder != nil || !callAppsUsingMic().contains(app) || Date().timeIntervalSince(asked) > 120 {
+            if self?.recorder != nil || !callAppsUsingMic().contains(where: { $0.bundle == app }) || Date().timeIntervalSince(asked) > 120 {
                 NSApp.abortModal()
             }
         }
@@ -400,7 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if recorder != nil { return }
         guard answer == .alertFirstButtonReturn else {
             // closed because this app let the mic go: another call app still on it gets its own question
-            guard callAppsUsingMic().contains(app) else { return }
+            guard callAppsUsingMic().contains(where: { $0.bundle == app }) else { return }
             watch.stopped()  // holding the mic: wait for the call app to let it go before asking again
             return
         }
@@ -411,17 +419,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// For a browser on the mic: the host of an open call tab, or "" when there is none (ChatGPT voice
     /// and the like) or the browser cannot be asked. nil for a call app that is not a browser.
-    private func callSite(_ bundleID: String) -> String? {
-        guard let browser = browsers.first(where: { bundleID.hasPrefix($0.key) })?.value else { return nil }
-        if tabCheck.bundle == bundleID, Date().timeIntervalSince(tabCheck.at) < 5 { return tabCheck.site ?? "" }
+    private func callSite(_ holder: MicHolder) -> String? {
+        guard let browser = browsers.first(where: { holder.bundle.hasPrefix($0.key) })?.value else { return nil }
+        if let last = tabChecks[holder.bundle], Date().timeIntervalSince(last.at) < 5 { return last.site ?? "" }
         // asks running instances only: a browser that is not running is not launched (WebKit.GPU is not only Safari's)
-        let tabs = browserTabURLs(browser)
+        let tabs = browserTabURLs(browser, micProcess: holder.pid)
         let site = tabs.urls?.first(where: isCallURL).flatMap { URLComponents(string: $0)?.host }
         if tabs.error == -1743, !askedForAutomation {
             askedForAutomation = true
             notify(String(localized: "Auto-record from \(browser.name) is off: allow Shepit to control \(browser.name) in System Settings → Privacy & Security → Automation"))
         }
-        tabCheck = (bundleID, Date(), site)
+        tabChecks[holder.bundle] = (Date(), site)
         return site ?? ""
     }
 
