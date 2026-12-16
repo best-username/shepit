@@ -209,6 +209,28 @@ func runSelftest() {
         precondition(!isCallURL(url), url)
     }
 
+    // Browser instances: each answers for itself; an empty one (Playwright's second Chrome) hides nothing.
+    let meet = "https://meet.google.com/abc-defg-hij", denied = (urls: [String]?.none, error: -1743)
+    let empty = (urls: [String]?.some([]), error: 0), withCall = (urls: [String]?.some(["about:blank", meet]), error: 0)
+    for answers in [[withCall, empty], [empty, withCall], [denied, withCall], [withCall, denied]] {
+        let joined = joinTabURLs(answers)
+        precondition(joined.urls?.contains(meet) == true && joined.error == 0, "\(answers)")
+    }
+    precondition(joinTabURLs([denied, denied]).urls == nil && joinTabURLs([denied, denied]).error == -1743)
+    precondition(joinTabURLs([empty]).urls == [] && joinTabURLs([]).urls == nil && joinTabURLs([]).error == 0)
+    // Only the instance that holds the mic is asked: Chrome's audio helper 30 → its browser 20 (not 10).
+    let parents: [pid_t: pid_t] = [30: 20, 20: 1]
+    precondition(instancesToAsk([10, 20], micProcess: 30, parent: { parents[$0] }) == [20])
+    precondition(instancesToAsk([10, 20], micProcess: 99, parent: { parents[$0] }) == [10, 20])  // Safari's GPU process
+    precondition(instancesToAsk([10, 20], micProcess: nil, parent: { parents[$0] }) == [10, 20])
+    let reply = NSAppleEventDescriptor.list()
+    let window = NSAppleEventDescriptor.list()
+    window.insert(NSAppleEventDescriptor(string: meet), at: 1)
+    window.insert(NSAppleEventDescriptor(typeCode: 0x6D73_6E67), at: 2)  // 'msng', a tab without a URL
+    reply.insert(window, at: 1)
+    reply.insert(NSAppleEventDescriptor.list(), at: 2)  // a window without tabs
+    precondition(eventStrings(reply) == [meet])
+
     // History: call folders only, newest first; title from the summary heading, else the name; a failed run.
     let calls = base.appendingPathComponent("history")
     for name in ["2026-10-15-1432-sla-sync", "2026-10-16-0900", "2026-10-17-1000-2", "glossary.md", ".current"] {

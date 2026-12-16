@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CoreAudio
 import Foundation
@@ -200,9 +201,11 @@ let callAppPrefixes = [
 
 /// A mic in a browser is a call only with a call open in a tab: ChatGPT voice, dictation and the
 /// like take the mic too. Prefix of the process on the mic → the browser to ask for its tabs.
-let browsers = [
-    "com.google.Chrome": (name: "Google Chrome", bundle: "com.google.Chrome"),
-    "com.apple.WebKit.GPU": (name: "Safari", bundle: "com.apple.Safari"),
+/// `tab` and `url` are the Apple Event codes of a tab and its URL in the browser's scripting dictionary.
+typealias Browser = (name: String, bundle: String, tab: String, url: String)
+let browsers: [String: Browser] = [
+    "com.google.Chrome": (name: "Google Chrome", bundle: "com.google.Chrome", tab: "CrTb", url: "URL "),
+    "com.apple.WebKit.GPU": (name: "Safari", bundle: "com.apple.Safari", tab: "bTab", url: "pURL"),
 ]
 
 /// A Meet meeting (not its start page), Teams on the web, Zoom's web client.
@@ -215,35 +218,89 @@ func isCallURL(_ string: String) -> Bool {
     }
 }
 
-/// URLs of a running browser's open tabs; nil with the AppleScript error number when it refuses
-/// (-1743: Shepit is not allowed to control it, System Settings → Privacy & Security → Automation).
-func browserTabURLs(_ name: String) -> (urls: [String]?, error: Int) {
-    let source = """
-        tell application "\(name)"
-            set out to {}
-            repeat with w in windows
-                repeat with t in tabs of w
-                    try
-                        set end of out to (URL of t as text)
-                    end try
-                end repeat
-            end repeat
-            return out
-        end tell
-        """
-    var error: NSDictionary?
-    guard let result = NSAppleScript(source: source)?.executeAndReturnError(&error), error == nil else {
-        return (nil, error?[NSAppleScript.errorNumber] as? Int ?? 0)
-    }
-    return ((0..<result.numberOfItems).compactMap { result.atIndex($0 + 1)?.stringValue }, 0)
+/// A call app on the microphone: its bundle id and the process that takes the input.
+struct MicHolder: Equatable {
+    let bundle: String
+    let pid: pid_t
 }
 
-/// Bundle id of a call app that is taking microphone input right now, or nil.
-func callAppUsingMic() -> String? { callAppsUsingMic().first }
+/// The browser instances to ask for tabs: the one that owns the process on the mic (Chrome's audio
+/// helper is a child of its browser), else all of them (Safari's WebKit.GPU belongs to launchd).
+/// A call tab in another instance does not make dictation in this one a call.
+func instancesToAsk(_ instances: [pid_t], micProcess: pid_t?, parent: (pid_t) -> pid_t?) -> [pid_t] {
+    var pid = micProcess
+    for _ in 0..<4 {
+        guard let current = pid else { break }
+        if instances.contains(current) { return [current] }
+        pid = parent(current)
+    }
+    return instances
+}
 
-/// Bundle ids of every call app taking microphone input right now. Core Audio's process list
-/// (macOS 14+) needs no permission.
-func callAppsUsingMic() -> [String] {
+/// The answers of the instances asked, joined: every URL of those that answered; nil with the last
+/// error number when none did (-1743: Shepit is not allowed to control the browser, System
+/// Settings → Privacy & Security → Automation); nil and 0 when none is running.
+func joinTabURLs(_ answers: [(urls: [String]?, error: Int)]) -> (urls: [String]?, error: Int) {
+    let answered = answers.compactMap(\.urls)
+    return answered.isEmpty ? (nil, answers.last?.error ?? 0) : (answered.flatMap { $0 }, 0)
+}
+
+/// The texts in an Apple Event reply: one text, or those in nested lists (tabs within windows).
+func eventStrings(_ d: NSAppleEventDescriptor) -> [String] {
+    if d.descriptorType == typeAEList { return (0..<d.numberOfItems).flatMap { d.atIndex($0 + 1).map(eventStrings) ?? [] } }
+    return d.descriptorType == typeUnicodeText || d.descriptorType == typeUTF8Text ? [d.stringValue].compactMap { $0 } : []
+}
+
+func parentPID(_ pid: pid_t) -> pid_t? {
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.stride
+    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+    guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0, info.kp_eproc.e_ppid > 1 else { return nil }
+    return info.kp_eproc.e_ppid
+}
+
+/// URLs of the open tabs of a browser, from the instance that holds the mic (see instancesToAsk).
+/// Each instance gets its own Apple Event, addressed by process id: a script that names the app
+/// reaches one instance only (JXA's Application(pid) too), and a second Chrome (Playwright's, with
+/// no windows) hid the call tab in the first one. 2 s per instance at most: this runs in the timer.
+func browserTabURLs(_ browser: Browser, micProcess: pid_t?) -> (urls: [String]?, error: Int) {
+    func code(_ s: String) -> FourCharCode { s.utf8.reduce(0) { $0 << 8 | FourCharCode($1) } }
+    func specifier(_ kind: String, form: Int, _ data: NSAppleEventDescriptor,
+                   _ container: NSAppleEventDescriptor) -> NSAppleEventDescriptor {
+        let record = NSAppleEventDescriptor.record()
+        record.setDescriptor(NSAppleEventDescriptor(typeCode: code(kind)), forKeyword: AEKeyword(keyAEDesiredClass))
+        record.setDescriptor(NSAppleEventDescriptor(enumCode: OSType(form)), forKeyword: AEKeyword(keyAEKeyForm))
+        record.setDescriptor(data, forKeyword: AEKeyword(keyAEKeyData))
+        record.setDescriptor(container, forKeyword: AEKeyword(keyAEContainer))
+        return record.coerce(toDescriptorType: typeObjectSpecifier)!
+    }
+    func every(_ kind: String, of container: NSAppleEventDescriptor) -> NSAppleEventDescriptor {
+        var all = code("all ")
+        return specifier(kind, form: formAbsolutePosition,
+                         NSAppleEventDescriptor(descriptorType: typeAbsoluteOrdinal, bytes: &all, length: 4)!, container)
+    }
+    // URL of every tab of every window
+    let urls = specifier("prop", form: formPropertyID, NSAppleEventDescriptor(typeCode: code(browser.url)),
+                         every(browser.tab, of: every("cwin", of: .null())))
+    let instances = NSRunningApplication.runningApplications(withBundleIdentifier: browser.bundle).map(\.processIdentifier)
+    return joinTabURLs(instancesToAsk(instances, micProcess: micProcess, parent: parentPID).map { pid in
+        let event = NSAppleEventDescriptor(eventClass: AEEventClass(kAECoreSuite), eventID: AEEventID(kAEGetData),
+                                           targetDescriptor: NSAppleEventDescriptor(processIdentifier: pid),
+                                           returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        event.setParam(urls, forKeyword: keyDirectObject)
+        do {
+            let reply = try event.sendEvent(options: [.waitForReply], timeout: 2)
+            let failed = Int(reply.paramDescriptor(forKeyword: keyErrorNumber)?.int32Value ?? 0)
+            return failed != 0 ? (nil, failed) : (reply.paramDescriptor(forKeyword: keyDirectObject).map(eventStrings) ?? [], 0)
+        } catch {
+            return (nil, (error as NSError).code)
+        }
+    })
+}
+
+/// Every call app taking microphone input right now. Core Audio's process list (macOS 14+) needs
+/// no permission.
+func callAppsUsingMic() -> [MicHolder] {
     func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
                                    mElement: kAudioObjectPropertyElementMain)
@@ -254,7 +311,7 @@ func callAppsUsingMic() -> [String] {
     guard AudioObjectGetPropertyDataSize(system, &list, 0, nil, &size) == noErr else { return [] }
     var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
     guard AudioObjectGetPropertyData(system, &list, 0, nil, &size, &ids) == noErr else { return [] }
-    var apps: [String] = []
+    var apps: [MicHolder] = []
     for id in ids {
         var running = address(kAudioProcessPropertyIsRunningInput)
         var value: UInt32 = 0
@@ -264,8 +321,13 @@ func callAppsUsingMic() -> [String] {
         var name: Unmanaged<CFString>?
         var nameSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         guard AudioObjectGetPropertyData(id, &bundle, 0, nil, &nameSize, &name) == noErr,
-              let id = name?.takeRetainedValue() as String? else { continue }
-        if callAppPrefixes.contains(where: { id.hasPrefix($0) }) { apps.append(id) }
+              let bundleID = name?.takeRetainedValue() as String?,
+              callAppPrefixes.contains(where: { bundleID.hasPrefix($0) }) else { continue }
+        var pidAddress = address(kAudioProcessPropertyPID)
+        var pid: pid_t = 0
+        var pidSize = UInt32(MemoryLayout<pid_t>.size)
+        guard AudioObjectGetPropertyData(id, &pidAddress, 0, nil, &pidSize, &pid) == noErr else { continue }
+        apps.append(MicHolder(bundle: bundleID, pid: pid))
     }
     return apps
 }
