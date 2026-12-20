@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var quiet = QuietCall()
     private var watch = CallWatch()
     private var callApp = ""
-private var callAppGuessed = false
+    private var callAppGuessed = false
     /// The last answer to "is a call open in this browser?" per process on the mic (two Chromes are
     /// two helpers with one bundle id), renewed every 5 s off the main thread: an Apple Event waits up to 2 s.
     private var tabChecks: [pid_t: (at: Date, site: String?)] = [:]
@@ -364,7 +364,9 @@ private var callAppGuessed = false
         }
         // only the app of this recording keeps it going (started by hand: the first call seen in it);
         // on the mic is enough here: the stop also waits for 30 s of silence on the call channel
+        let owner = callApp
         (callApp, callAppGuessed) = recordingApp((callApp, callAppGuessed), calls: calls, holders: holders)
+        if !owner.isEmpty, callApp != owner { appendLog(recorder.folder, "auto-stop: тепер стежу за \(callApp) замість \(owner)") }
         let wasReleased = watch.micReleased
         if !testing, watch.feed(callAppOnMic: holders.contains { $0.bundle == callApp }, callLoud: dbfs(callPeak) > -40,
                                 recording: true) == .stop {
@@ -429,20 +431,22 @@ private var callAppGuessed = false
     /// call app that is not a browser. Answers from the last check; a new one runs in the background.
     private func callSite(_ holder: MicHolder) -> String? {
         guard let browser = browser(onMic: holder.bundle) else { return nil }
-        let off = UserDefaults.standard.stringArray(forKey: "browsersOff") ?? []
-        if off.contains(browser.bundle) { return "" }  // unticked: at once, whatever an earlier check found
+        let off = browsersOff()
         let last = tabChecks[holder.pid]
-        if last.map({ Date().timeIntervalSince($0.at) >= 5 }) ?? true, !checkingTabs.contains(holder.pid) {
+        if !off.contains(browser.bundle), last.map({ Date().timeIntervalSince($0.at) >= 5 }) ?? true,
+           !checkingTabs.contains(holder.pid) {
             checkingTabs.insert(holder.pid)
             tabQueue.async { [weak self] in
                 let permission = automationPermission(browser.bundle)
+                let off = browsersOff()  // again: unticked while this check waited, no hint either
                 let check = browserCheck(browser.bundle, off: off, permission: permission)
                 let tabs = check.ask ? browserTabURLs(browser, micProcess: holder.pid) : (urls: [String]?.some([]), error: 0)
-                let why = check.ask ? "" : permission == 0 ? ", off in the settings" : ", not allowed (\(permission))"
+                let why = check.ask ? "" : off.contains(browser.bundle) ? ", off in the settings"
+                    : permission == -600 ? ", not running (another app uses its engine)" : ", not allowed (\(permission))"
                 DispatchQueue.main.async { self?.tabsChecked(holder, browser, check.hint, tabs, why) }
             }
         }
-        return last?.site ?? ""
+        return cachedSite(browser.bundle, off: off, last: last, now: Date())
     }
 
     private func tabsChecked(_ holder: MicHolder, _ browser: Browser, _ hint: Bool, _ tabs: (urls: [String]?, error: Int), _ why: String) {

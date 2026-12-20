@@ -258,6 +258,22 @@ func runSelftest() {
     precondition(browserCheck(edge, off: [], permission: -600) == (false, false))
     precondition(browserCheck(edge, off: [edge], permission: 0) == (false, false))
     precondition(browserCheck(edge, off: [edge], permission: -1744) == (false, false))
+    // Unticking is stored at once and only for that browser; an unticked or stale answer is no call.
+    let offSuite = "shepit-selftest-browsers"
+    let offDefaults = UserDefaults(suiteName: offSuite)!
+    offDefaults.removePersistentDomain(forName: offSuite)
+    setBrowser(edge, on: false, in: offDefaults)
+    setBrowser("com.google.Chrome", on: true, in: offDefaults)
+    precondition(browsersOff(offDefaults) == [edge])
+    setBrowser(edge, on: true, in: offDefaults)
+    precondition(browsersOff(offDefaults).isEmpty)
+    offDefaults.removePersistentDomain(forName: offSuite)
+    let checked = Date()
+    precondition(cachedSite(edge, off: [], last: (checked.addingTimeInterval(-6), "meet.google.com"), now: checked) == "meet.google.com")
+    precondition(cachedSite(edge, off: [edge], last: (checked, "meet.google.com"), now: checked) == "")
+    precondition(cachedSite(edge, off: [], last: (checked.addingTimeInterval(-20), "meet.google.com"), now: checked) == "")
+    precondition(cachedSite(edge, off: [], last: (checked, nil), now: checked) == "")
+    precondition(cachedSite(edge, off: [], last: nil, now: checked) == "")
     // No answer is no call: an old call tab must not start a recording.
     precondition(callHost(nil) == nil)
     precondition(callHost(["https://chatgpt.com/c/1"]) == nil)
@@ -274,7 +290,9 @@ func runSelftest() {
     precondition(recordingApp(("", false), calls: [], holders: [holders[0]]) == (helper, true))
     precondition(recordingApp((helper, true), calls: [(zoom, nil)], holders: holders) == (zoom, false))
     precondition(recordingApp((helper, true), calls: [], holders: [holders[2]]) == (helper, true))
-    precondition(recordingApp((zoom, false), calls: [(helper, "meet.google.com")], holders: [holders[0]]) == (zoom, false))
+    precondition(recordingApp((zoom, false), calls: [], holders: [holders[0]]) == (zoom, false))  // dictation after Zoom
+    precondition(recordingApp((zoom, false), calls: [(zoom, nil), (helper, "meet.google.com")], holders: holders) == (zoom, false))
+    precondition(recordingApp((zoom, false), calls: [(helper, "meet.google.com")], holders: [holders[1]]) == (helper, false))  // Zoom ends, Meet goes on
     precondition(recordingApp(("", false), calls: [], holders: []).bundle == "")
 
     // History: call folders only, newest first; title from the summary heading, else the name; a failed run.

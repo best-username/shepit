@@ -231,6 +231,24 @@ func browserCheck(_ bundle: String, off: [String], permission: Int) -> (ask: Boo
     return (on && permission == 0, on && (permission == -1743 || permission == -1744))
 }
 
+/// The browsers unticked in the settings (UserDefaults browsersOff). Only those are stored, so a
+/// browser that is not running keeps its tick.
+func browsersOff(_ defaults: UserDefaults = .standard) -> [String] { defaults.stringArray(forKey: "browsersOff") ?? [] }
+
+func setBrowser(_ bundle: String, on: Bool, in defaults: UserDefaults = .standard) {
+    var off = Set(browsersOff(defaults))
+    if on { off.remove(bundle) } else { off.insert(bundle) }
+    defaults.set(off.sorted(), forKey: "browsersOff")
+}
+
+/// The call site of a browser on the mic from its last tab check: "" when unticked (at once, whatever
+/// a check found before), when not checked in the last 15 s (renewed every 5 s, plus a slow check: a
+/// morning Meet must not make afternoon dictation a call) or with no call tab.
+func cachedSite(_ bundle: String, off: [String], last: (at: Date, site: String?)?, now: Date) -> String {
+    guard !off.contains(bundle), let last, now.timeIntervalSince(last.at) < 15 else { return "" }
+    return last.site ?? ""
+}
+
 /// The host of the first call tab, nil for none. No answer (a busy browser timed out) is no call
 /// either: an old call tab must not start a recording; a recording goes on by the mic, not the tabs.
 func callHost(_ urls: [String]?) -> String? {
@@ -246,13 +264,15 @@ func appsInCall(_ holders: [MicHolder], site: (MicHolder) -> String?) -> [(bundl
     }
 }
 
-/// The app whose mic release stops this recording: an app in a call, kept once known. A recording
+/// The app whose mic release stops this recording: an app in a call, kept while it is on the mic or no
+/// other app is in a call (Zoom ends, a Meet starts: the recording goes on with the Meet). A recording
 /// started by hand with none in a call yet follows the first call app on the mic (a browser whose tabs
 /// are not known), `guessed` until an app in a call shows up: dictation in Chrome must not hold on to
 /// a Zoom call's recording, and with no app at all the auto-stop is never armed.
 func recordingApp(_ current: (bundle: String, guessed: Bool), calls: [(bundle: String, site: String?)],
                   holders: [MicHolder]) -> (bundle: String, guessed: Bool) {
-    if !current.bundle.isEmpty, !current.guessed { return current }
+    if !current.bundle.isEmpty, !current.guessed,
+       calls.isEmpty || holders.contains(where: { $0.bundle == current.bundle }) { return current }
     if let call = calls.first { return (call.bundle, false) }
     if !current.bundle.isEmpty { return current }
     return (holders.first?.bundle ?? "", true)

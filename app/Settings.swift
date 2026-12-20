@@ -286,16 +286,11 @@ final class BrowserAccess: ObservableObject {
 
     var installed: [Browser] { browsers.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundle) != nil } }
 
-    private var off: [String] { UserDefaults.standard.stringArray(forKey: "browsersOff") ?? [] }
+    func isOn(_ bundle: String) -> Bool { !browsersOff().contains(bundle) }
 
-    func isOn(_ bundle: String) -> Bool { !off.contains(bundle) }
-
-    /// Only the unticked ones are stored, so a browser that is not running keeps its tick; ticked
-    /// again, a browser not asked yet gets macOS's question.
+    /// Ticked again, a browser not asked yet gets macOS's question.
     func set(_ bundle: String, on: Bool) {
-        var off = Set(self.off)
-        if on { off.remove(bundle) } else { off.insert(bundle) }
-        UserDefaults.standard.set(off.sorted(), forKey: "browsersOff")
+        setBrowser(bundle, on: on)
         objectWillChange.send()
         if on, permission[bundle] == -1744 { allow(bundle) }
     }

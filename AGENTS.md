@@ -111,7 +111,7 @@ logs its reason and fails the step. The settings window opens once on the first 
 - `<calls>/glossary.md`: names and terms; not in git, copied by hand between Macs.
 - Settings: `defaults read local.callrecorder` (keys: callsDir, language, summary, summaryModel,
   summaryEffort, codexModel, welcomed, apiURL, apiModel, recordMode (auto | ask | off; unset: autoStart false → off, else auto), diarize, loginItem, quietMinutes, maxHours, whisperModel,
-  micDevice, settingsTab, summaryAuto). API key: Keychain service `local.callrecorder`, account `summary-api-key`.
+  micDevice, settingsTab, summaryAuto, browsersOff (bundle ids of the browsers unticked in General)). API key: Keychain service `local.callrecorder`, account `summary-api-key`.
 - Updater log: `~/Library/Logs/Shepit-update.log`. App errors: `log show --predicate 'process == "Shepit"' --last 10m`
   (use `/usr/bin/log` in zsh).
 
