@@ -299,6 +299,7 @@ final class Updater: ObservableObject {
     var onNewVersion: ((Int) -> Void)?
 
     func check() {
+        guard state != .updating else { return }  // the daily check would end the folder lock and the progress
         state = .checking
         // The commit this app was built from (build.sh; "+" marks local edits). Unknown → "-".
         let build = ((Bundle.main.object(forInfoDictionaryKey: "ShepitCommit") as? String) ?? "").filter(\.isHexDigit)
@@ -347,6 +348,7 @@ final class Updater: ObservableObject {
             changed="$(git status --porcelain --untracked-files=no | cut -c4- | tr '\\n' ' ')"
             [ -z "$changed" ] || { echo "\(Self.localChanges) $changed"; exit 3; }
             git pull --ff-only -q || exit
+            mkdir -p "\(Self.installLog.deletingLastPathComponent().path)"
             ./install.sh > "\(Self.installLog.path)" 2>&1 || { echo "\(Self.installFailed)"; tail -n 20 "\(Self.installLog.path)"; exit 1; }
             """
         run(script) { ok, out in
