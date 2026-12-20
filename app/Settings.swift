@@ -305,6 +305,7 @@ final class Updater: ObservableObject {
         let build = ((Bundle.main.object(forInfoDictionaryKey: "ShepitCommit") as? String) ?? "").filter(\.isHexDigit)
         let sinceBuild = build.isEmpty ? "echo -" : "{ git rev-list --count \(build)..@{u} 2>/dev/null || echo -; }"
         run("git fetch -q && git rev-list --count HEAD..@{u} && \(sinceBuild) && git rev-parse @{u}") { ok, out in
+            guard self.state != .updating else { return }  // an update started while this check ran
             let lines = out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
             let behind = Self.behind(head: lines.first.flatMap { Int($0) } ?? 0,
                                      sinceBuild: lines.count > 1 ? Int(lines[1]) : nil)
@@ -349,7 +350,7 @@ final class Updater: ObservableObject {
             [ -z "$changed" ] || { echo "\(Self.localChanges) $changed"; exit 3; }
             git pull --ff-only -q || exit
             mkdir -p "\(Self.installLog.deletingLastPathComponent().path)"
-            ./install.sh > "\(Self.installLog.path)" 2>&1 || { echo "\(Self.installFailed)"; tail -n 20 "\(Self.installLog.path)"; exit 1; }
+            ./install.sh > "\(Self.installLog.path)" 2>&1 || { echo "\(Self.installFailed)"; tr '\\r' '\\n' < "\(Self.installLog.path)" | tail -n 20; exit 1; }
             """
         run(script) { ok, out in
             self.progress?.invalidate()
