@@ -223,26 +223,18 @@ func automationPermission(_ bundle: String, askUser: Bool = false) -> Int {
     }
 }
 
-/// A browser auto-record reads tabs in. `chosen`: the browsers ticked in the settings, nil until
-/// the user ticks any: then those Shepit is allowed to control (a browser that is not running, -600,
-/// is not known to be).
-func browserOn(_ bundle: String, chosen: [String]?, permission: Int) -> Bool {
-    chosen?.contains(bundle) ?? (permission == 0)
-}
-
-/// What a tab check does with a browser on the mic: its tabs are read only when it is on and allowed;
+/// What a tab check does with a browser on the mic. `off`: the browsers unticked in the settings
+/// (UserDefaults browsersOff); the others are read once macOS lets Shepit control them.
 /// `hint`: tell the user once that it needs the permission (not when they turned it off).
-func browserCheck(_ bundle: String, chosen: [String]?, permission: Int) -> (ask: Bool, hint: Bool) {
-    let on = browserOn(bundle, chosen: chosen, permission: permission)
-    let missing = permission == -1743 || permission == -1744
-    return (on && permission == 0, missing && (chosen == nil || on))
+func browserCheck(_ bundle: String, off: [String], permission: Int) -> (ask: Bool, hint: Bool) {
+    let on = !off.contains(bundle)
+    return (on && permission == 0, on && (permission == -1743 || permission == -1744))
 }
 
-/// The call site of a browser after a check: the host of its first call tab, nil for none. No answer
-/// (a busy browser timed out): the previous answer stands, so a slow tab check does not end a call.
-func callSiteAfter(_ previous: String?, urls: [String]?) -> String? {
-    guard let urls else { return previous }
-    return urls.first(where: isCallURL).flatMap { URLComponents(string: $0)?.host }
+/// The host of the first call tab, nil for none. No answer (a busy browser timed out) is no call
+/// either: an old call tab must not start a recording; a recording goes on by the mic, not the tabs.
+func callHost(_ urls: [String]?) -> String? {
+    urls?.first(where: isCallURL).flatMap { URLComponents(string: $0)?.host }
 }
 
 /// The call apps of one tick that are in a call; `site` is nil for an app that is not a browser,
@@ -254,11 +246,16 @@ func appsInCall(_ holders: [MicHolder], site: (MicHolder) -> String?) -> [(bundl
     }
 }
 
-/// The app whose mic release stops this recording: kept once known. A recording started by hand
-/// takes the first app in a call, else the first call app on the mic (a browser whose tabs are not
-/// known): with none, a hand-started recording during a browser call never armed the auto-stop.
-func recordingApp(_ current: String, calls: [(bundle: String, site: String?)], holders: [MicHolder]) -> String {
-    current.isEmpty ? calls.first?.bundle ?? holders.first?.bundle ?? "" : current
+/// The app whose mic release stops this recording: an app in a call, kept once known. A recording
+/// started by hand with none in a call yet follows the first call app on the mic (a browser whose tabs
+/// are not known), `guessed` until an app in a call shows up: dictation in Chrome must not hold on to
+/// a Zoom call's recording, and with no app at all the auto-stop is never armed.
+func recordingApp(_ current: (bundle: String, guessed: Bool), calls: [(bundle: String, site: String?)],
+                  holders: [MicHolder]) -> (bundle: String, guessed: Bool) {
+    if !current.bundle.isEmpty, !current.guessed { return current }
+    if let call = calls.first { return (call.bundle, false) }
+    if !current.bundle.isEmpty { return current }
+    return (holders.first?.bundle ?? "", true)
 }
 
 /// A Meet meeting (not its start page), Teams on the web, Zoom's web client.

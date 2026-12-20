@@ -276,8 +276,8 @@ func loadCalls(in dir: URL) -> [CallEntry] {
     .sorted { $0.folder.lastPathComponent > $1.folder.lastPathComponent }
 }
 
-/// The browsers auto-record reads tabs in (UserDefaults callBrowsers, unset until one is ticked:
-/// then the allowed ones count) and whether macOS lets Shepit read them, for the settings window.
+/// The browsers auto-record reads tabs in (all but those in UserDefaults browsersOff) and whether
+/// macOS lets Shepit read them, for the settings window.
 final class BrowserAccess: ObservableObject {
     static let shared = BrowserAccess()
     /// automationPermission per installed browser: 0, -1743, -1744, -600 (not running).
@@ -286,15 +286,16 @@ final class BrowserAccess: ObservableObject {
 
     var installed: [Browser] { browsers.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundle) != nil } }
 
-    func isOn(_ bundle: String) -> Bool {
-        browserOn(bundle, chosen: UserDefaults.standard.stringArray(forKey: "callBrowsers"), permission: permission[bundle] ?? -600)
-    }
+    private var off: [String] { UserDefaults.standard.stringArray(forKey: "browsersOff") ?? [] }
 
-    /// Ticked: stored with the others as they show now; a browser not asked yet gets macOS's question.
+    func isOn(_ bundle: String) -> Bool { !off.contains(bundle) }
+
+    /// Only the unticked ones are stored, so a browser that is not running keeps its tick; ticked
+    /// again, a browser not asked yet gets macOS's question.
     func set(_ bundle: String, on: Bool) {
-        var chosen = Set(installed.map(\.bundle).filter(isOn))
-        if on { chosen.insert(bundle) } else { chosen.remove(bundle) }
-        UserDefaults.standard.set(chosen.sorted(), forKey: "callBrowsers")
+        var off = Set(self.off)
+        if on { off.remove(bundle) } else { off.insert(bundle) }
+        UserDefaults.standard.set(off.sorted(), forKey: "browsersOff")
         objectWillChange.send()
         if on, permission[bundle] == -1744 { allow(bundle) }
     }

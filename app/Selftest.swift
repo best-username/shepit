@@ -249,19 +249,19 @@ func runSelftest() {
         precondition(property.kind == "prop" && property.key == url && tabs.kind == tab && windows.kind == "cwin"
                      && windows.container.descriptorType == typeNull, name)
     }
-    // Which browsers are read: the ticked ones; none ticked yet, the allowed ones. The timer never asks
-    // macOS (no dialog), it only tells once about a missing permission, and not for one turned off.
+    // Which browsers are read: all but the unticked ones, once allowed. The timer never asks macOS
+    // (no dialog), it only tells once about a missing permission, and not for one turned off.
     let edge = "com.microsoft.edgemac"
-    precondition(browserCheck(edge, chosen: nil, permission: 0) == (true, false))
-    precondition(browserCheck(edge, chosen: nil, permission: -1744) == (false, true))
-    precondition(browserCheck(edge, chosen: [edge], permission: -1743) == (false, true))
-    precondition(browserCheck(edge, chosen: [], permission: 0) == (false, false))
-    precondition(browserCheck(edge, chosen: [], permission: -1744) == (false, false))
-    precondition(!browserOn(edge, chosen: nil, permission: -600))
-    // No answer keeps the last one (a slow check does not end a call); an answer replaces it.
-    precondition(callSiteAfter("meet.google.com", urls: nil) == "meet.google.com")
-    precondition(callSiteAfter("meet.google.com", urls: ["https://chatgpt.com/c/1"]) == nil)
-    precondition(callSiteAfter(nil, urls: [meet]) == "meet.google.com")
+    precondition(browserCheck(edge, off: [], permission: 0) == (true, false))
+    precondition(browserCheck(edge, off: [], permission: -1744) == (false, true))
+    precondition(browserCheck(edge, off: [], permission: -1743) == (false, true))
+    precondition(browserCheck(edge, off: [], permission: -600) == (false, false))
+    precondition(browserCheck(edge, off: [edge], permission: 0) == (false, false))
+    precondition(browserCheck(edge, off: [edge], permission: -1744) == (false, false))
+    // No answer is no call: an old call tab must not start a recording.
+    precondition(callHost(nil) == nil)
+    precondition(callHost(["https://chatgpt.com/c/1"]) == nil)
+    precondition(callHost(["https://chatgpt.com/c/1", meet]) == "meet.google.com")
     // Two Chromes on the mic: two helpers, one bundle id; each counts by its own tabs (looked up by pid).
     let helper = "com.google.Chrome.helper"
     let holders = [MicHolder(bundle: helper, pid: 1), MicHolder(bundle: helper, pid: 2), MicHolder(bundle: "us.zoom.xos", pid: 3)]
@@ -269,11 +269,13 @@ func runSelftest() {
     precondition(appsInCall(holders, site: { sites[$0.pid]! }).map(\.site) == ["meet.google.com", nil])
     precondition(appsInCall([holders[0]], site: { sites[$0.pid]! }).isEmpty)  // dictation in Chrome: no call
     // A recording started by hand during a browser call whose tab is not known still follows that
-    // browser for the auto-stop; once known, the app stays.
-    precondition(recordingApp("", calls: [], holders: [holders[0]]) == helper)
-    precondition(recordingApp("", calls: [("us.zoom.xos", nil)], holders: holders) == "us.zoom.xos")
-    precondition(recordingApp("us.zoom.xos", calls: [], holders: [holders[0]]) == "us.zoom.xos")
-    precondition(recordingApp("", calls: [], holders: []) == "")
+    // browser for the auto-stop, until an app in a call shows up; an app in a call stays.
+    let zoom = "us.zoom.xos"
+    precondition(recordingApp(("", false), calls: [], holders: [holders[0]]) == (helper, true))
+    precondition(recordingApp((helper, true), calls: [(zoom, nil)], holders: holders) == (zoom, false))
+    precondition(recordingApp((helper, true), calls: [], holders: [holders[2]]) == (helper, true))
+    precondition(recordingApp((zoom, false), calls: [(helper, "meet.google.com")], holders: [holders[0]]) == (zoom, false))
+    precondition(recordingApp(("", false), calls: [], holders: []).bundle == "")
 
     // History: call folders only, newest first; title from the summary heading, else the name; a failed run.
     let calls = base.appendingPathComponent("history")

@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var quiet = QuietCall()
     private var watch = CallWatch()
     private var callApp = ""
+private var callAppGuessed = false
     /// The last answer to "is a call open in this browser?" per process on the mic (two Chromes are
     /// two helpers with one bundle id), renewed every 5 s off the main thread: an Apple Event waits up to 2 s.
     private var tabChecks: [pid_t: (at: Date, site: String?)] = [:]
@@ -233,6 +234,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let recorder else { return }
         recorder.stop()
         self.recorder = nil
+        callApp = ""  // the next recording finds its own app
+        callAppGuessed = false
         watch.stopped()
         try? FileManager.default.removeItem(at: recorder.folder.appendingPathComponent("status"))
         if testing {
@@ -361,7 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // only the app of this recording keeps it going (started by hand: the first call seen in it);
         // on the mic is enough here: the stop also waits for 30 s of silence on the call channel
-        callApp = recordingApp(callApp, calls: calls, holders: holders)
+        (callApp, callAppGuessed) = recordingApp((callApp, callAppGuessed), calls: calls, holders: holders)
         let wasReleased = watch.micReleased
         if !testing, watch.feed(callAppOnMic: holders.contains { $0.bundle == callApp }, callLoud: dbfs(callPeak) > -40,
                                 recording: true) == .stop {
@@ -417,6 +420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         start(name: nil, request: "", test: false)
         guard let recorder else { return }
+        callApp = app  // the timer may have seen another app while the question was open
         appendLog(recorder.folder, "auto-start: \(app) тримає мікрофон" + (site.map { ", вкладка \($0)" } ?? "") + "; запис підтверджено")
     }
 
@@ -425,13 +429,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// call app that is not a browser. Answers from the last check; a new one runs in the background.
     private func callSite(_ holder: MicHolder) -> String? {
         guard let browser = browser(onMic: holder.bundle) else { return nil }
+        let off = UserDefaults.standard.stringArray(forKey: "browsersOff") ?? []
+        if off.contains(browser.bundle) { return "" }  // unticked: at once, whatever an earlier check found
         let last = tabChecks[holder.pid]
         if last.map({ Date().timeIntervalSince($0.at) >= 5 }) ?? true, !checkingTabs.contains(holder.pid) {
             checkingTabs.insert(holder.pid)
-            let chosen = UserDefaults.standard.stringArray(forKey: "callBrowsers")
             tabQueue.async { [weak self] in
                 let permission = automationPermission(browser.bundle)
-                let check = browserCheck(browser.bundle, chosen: chosen, permission: permission)
+                let check = browserCheck(browser.bundle, off: off, permission: permission)
                 let tabs = check.ask ? browserTabURLs(browser, micProcess: holder.pid) : (urls: [String]?.some([]), error: 0)
                 let why = check.ask ? "" : permission == 0 ? ", off in the settings" : ", not allowed (\(permission))"
                 DispatchQueue.main.async { self?.tabsChecked(holder, browser, check.hint, tabs, why) }
@@ -444,7 +449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         checkingTabs.remove(holder.pid)
         tabChecks = tabChecks.filter { Date().timeIntervalSince($0.value.at) < 60 }  // processes long gone
         let known = tabChecks[holder.pid]
-        let site = callSiteAfter(known?.site, urls: tabs.urls)
+        let site = callHost(tabs.urls)
         if known == nil || site != known?.site || tabs.urls == nil {
             NSLog("Shepit: \(browser.name) (pid \(holder.pid)) on the mic: " + (site.map { "call tab \($0)" } ?? "no call tab")
                   + why + (tabs.urls == nil ? ", no answer (error \(tabs.error))" : ""))
