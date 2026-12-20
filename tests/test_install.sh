@@ -106,6 +106,16 @@ run_brew_setup "$OPT" "$T/elsewhere/call"   # already Homebrew's (an upgrade); s
 [ -L "$T/home/.local/bin/call" ] || fail "brew setup: removed a call link that is not the clone's"
 [ "$(cat "$T/build.args")" = "--install $OPT/Shepit.app" ] || fail "brew setup again: app not installed"
 
+mv "$OLD/models" "$OLD/models.full" && mkdir "$OLD/models"   # a clone with no models yet
+# so everything is downloaded; the fake tar "unpacks" the diarization model: tar -xjf FILE -C DIR
+printf '#!/bin/sh\nmkdir -p "$4/sherpa-onnx-pyannote-segmentation-3-0" && touch "$4/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"\n' > "$T/bin/tar"
+chmod +x "$T/bin/tar"
+run_brew_setup "" "$OLD/call"
+rm "$T/bin/tar"
+[ "$rc" = 0 ] || fail "brew setup from a clone with no models: exit $rc"
+done_shown || fail "brew setup from a clone with no models: Done not shown"
+rmdir "$OLD/models" && mv "$OLD/models.full" "$OLD/models"
+
 FAKE_BUILD_RC=1 run_brew_setup "$OPT" "$T/elsewhere/call"   # e.g. refused during a recording
 [ "$rc" != 0 ] || fail "brew setup, failed app install: exit 0"
 ! done_shown || fail "brew setup, failed app install: Done shown"

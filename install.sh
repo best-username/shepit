@@ -37,6 +37,7 @@ else
     t "Переношу моделі з $old" "Bringing the models over from $old"
     mkdir -p "$M"
     for f in "$old/models"/*; do
+      [ -e "$f" ] || continue  # an empty models folder: the glob stays as it is
       n="$(basename "$f")"
       case "$n" in liblocalvqe.dylib|localvqe-*|*.part) continue ;; esac
       [ -e "$M/$n" ] || cp -cR "$f" "$M/$n" 2>/dev/null || cp -R "$f" "$M/$n"

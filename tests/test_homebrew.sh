@@ -12,6 +12,8 @@ T="$(mktemp -d)"
 TAP=shepit-test/local F=shepit-test/local/shepit
 DIR="$(brew --repository)/Library/Taps/shepit-test/homebrew-local"
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1
+# GitHub's macOS runners set it; users do not, and the upgrade check below expects the old keg gone.
+unset HOMEBREW_NO_INSTALL_CLEANUP
 OPT="$(brew --prefix)/opt/shepit"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 cleanup() {

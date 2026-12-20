@@ -299,11 +299,13 @@ final class Updater: ObservableObject {
     func check() {
         guard state != .updating else { return }  // the daily check would end the folder lock and the progress
         if let brew = Paths.homebrew {
-            let newer = Self.brewHasNewer(own: Bundle.main.executableURL,
-                                          brew: brew.appendingPathComponent("Shepit.app/Contents/MacOS/Shepit"))
+            let keg = brew.appendingPathComponent("Shepit.app/Contents/MacOS/Shepit")
+            let newer = Self.brewHasNewer(own: Bundle.main.executableURL, brew: keg)
             state = newer ? .available(0) : .upToDate
-            if newer && UserDefaults.standard.string(forKey: "notifiedUpdate") != "homebrew" {
-                UserDefaults.standard.set("homebrew", forKey: "notifiedUpdate")
+            // Once per Homebrew build: opt/shepit points into Cellar/shepit/<version>.
+            let built = keg.resolvingSymlinksInPath().path
+            if newer && UserDefaults.standard.string(forKey: "notifiedUpdate") != built {
+                UserDefaults.standard.set(built, forKey: "notifiedUpdate")
                 onNewVersion?(0)
             } else if !newer {
                 UserDefaults.standard.removeObject(forKey: "notifiedUpdate")

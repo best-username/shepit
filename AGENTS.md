@@ -138,7 +138,8 @@ models over from a git install (APFS clones) and removes its `~/.local/bin/call`
 - `brew uninstall` has no hook: the app finds its pipeline gone at launch and offers the Trash.
   Calls, models, settings and the Keychain item are never touched.
 - Test the formula with real Homebrew: `tests/test_homebrew.sh` (a local tap from the working tree;
-  install, `brew test`, upgrade, uninstall, reinstall; never runs `shepit-setup`).
+  install, `brew test`, upgrade, uninstall, reinstall; never runs `shepit-setup`). It builds from
+  `git stash create`, which leaves untracked files out: `git add` new files first.
   `SHEPIT_TEST_SKIP_DEPS="uv whisper.cpp"` when brew would otherwise upgrade them (and their
   dependents) on this Mac. `brew test` cannot run `Shepit --selftest`: no window server in its sandbox.
 
