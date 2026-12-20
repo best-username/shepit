@@ -33,7 +33,7 @@ run_install() {
   rc=0
   HOME="$T/home" PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$R/install.sh" > "$T/out" 2>&1 || rc=$?
 }
-done_shown() { grep -qE '^== (Done|Готово)$' "$T/out"; }
+done_shown() { grep -qE '^== [0-9]+/[0-9]+ (Done|Готово)$' "$T/out"; }
 no_claude() { grep -qE 'Claude Code (not found|не знайдено)' "$T/out"; }
 
 run_install "$T/home/.local/bin/claude"

@@ -96,6 +96,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         statusItem = item
         timer = everySecond { [weak self] in self?.tick() }
+        // After an update (or any rebuild) say which version runs now: the restart itself shows nothing.
+        let last = UserDefaults.standard.string(forKey: "lastVersion")
+        UserDefaults.standard.set(Settings.version, forKey: "lastVersion")
+        if let last, last != Settings.version {
+            notify(String(localized: "Shepit updated: \(last) → \(Settings.version)"))
+        }
         // Once a minute after launch (the network may not be up at login), then daily; a new version
         // shows in the menu and, once per version, as a notification.
         updater.onNewVersion = { [weak self] n in
@@ -179,10 +185,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWorkspace.shared.open(Paths.calls)
     }
 
-    private func start(name: String?, request: String, test: Bool) {
+    /// auto: started by auto mode or after "Record this call?", which the new build does again by itself.
+    private func start(name: String?, request: String, test: Bool, auto: Bool = false) {
         if let recorder {
             appendLog(recorder.folder, "ignored: already recording (req=\(request))")
             writeCurrent(recorder.folder, request: request)
+            return
+        }
+        if isBuilding() {
+            // Auto and ask modes need no word: the new build sees the call app on the mic and starts or asks.
+            NSLog("Shepit: not recording, a new build is replacing this app (req=\(request))")
+            if !auto { notify(String(localized: "Not recording: Shepit is restarting for an update. Start again in a few seconds")) }
             return
         }
         let base = test ? FileManager.default.temporaryDirectory : Paths.calls
@@ -307,7 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if watch.feed(callAppOnMic: onMic != nil && site != "", callLoud: false, recording: false) == .start, !asking {
                 switch recordMode {
                 case "auto":
-                    start(name: nil, request: "", test: false)
+                    start(name: nil, request: "", test: false, auto: true)
                     if let recorder = self.recorder {
                         appendLog(recorder.folder, "auto-start: \(callApp) тримає мікрофон" + (site.map { ", вкладка \($0)" } ?? ""))
                         notify(String(localized: "Recording started: a call in \(appName(callApp)). Stop it from the menu"))
@@ -404,7 +417,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             watch.stopped()  // holding the mic: wait for the call app to let it go before asking again
             return
         }
-        start(name: nil, request: "", test: false)
+        start(name: nil, request: "", test: false, auto: true)
         guard let recorder else { return }
         appendLog(recorder.folder, "auto-start: \(app) тримає мікрофон" + (site.map { ", вкладка \($0)" } ?? "") + "; запис підтверджено")
     }
@@ -444,6 +457,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) { refresh() }
 
     private func refresh() {
+        if updater.recording != (recorder != nil) { updater.recording = recorder != nil }
         if case .available(let n) = updater.state {
             updateItem.title = String(localized: "Shepit update available (\(n) new commits)…")
             updateItem.isHidden = false
