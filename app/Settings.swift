@@ -347,7 +347,7 @@ final class Updater: ObservableObject {
             changed="$(git status --porcelain --untracked-files=no | cut -c4- | tr '\\n' ' ')"
             [ -z "$changed" ] || { echo "\(Self.localChanges) $changed"; exit 3; }
             git pull --ff-only -q || exit
-            ./install.sh > "\(Self.installLog.path)" 2>&1 || { tail -n 20 "\(Self.installLog.path)"; exit 1; }
+            ./install.sh > "\(Self.installLog.path)" 2>&1 || { echo "\(Self.installFailed)"; tail -n 20 "\(Self.installLog.path)"; exit 1; }
             """
         run(script) { ok, out in
             self.progress?.invalidate()
@@ -370,14 +370,20 @@ final class Updater: ObservableObject {
     }
 
     static let localChanges = "local changes:"
+    static let installFailed = "install.sh failed:"
 
     /// What to show for a failed update: the files changed in the clone, else git's own error
-    /// line (the last line of a refused pull is a bare "Aborting"), else the last line.
+    /// line (the last line of a refused pull is a bare "Aborting"), else the last line. A failed
+    /// install.sh shows its whole tail: the cause (a compiler error, say) comes before the last line.
     static func failure(_ out: String) -> String {
         let lines = out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         if let files = lines.first(where: { $0.hasPrefix(localChanges) })?.dropFirst(localChanges.count) {
             let names = files.trimmingCharacters(in: .whitespaces)
             return String(localized: "Changed by hand in the Shepit folder: \(names). The update would overwrite it: run git stash there, then Update.")
+        }
+        if let i = lines.firstIndex(of: installFailed) {
+            let tail = lines[(i + 1)...].filter { !$0.isEmpty }
+            return (tail + [String(localized: "see \(installLog.path)")]).joined(separator: "\n")
         }
         return lines.first { $0.hasPrefix("error:") || $0.hasPrefix("fatal:") } ?? lines.last(where: { !$0.isEmpty })
             ?? String(localized: "see \(log.path)")
@@ -434,7 +440,7 @@ struct SettingsView: View {
             case "summary": SummaryTab()
             case "advanced": AdvancedTab()
             case "about": AboutTab(updater: updater)
-            default: GeneralTab()
+            default: GeneralTab(updating: updater.state == .updating)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
@@ -473,6 +479,9 @@ private func note(_ text: String) -> some View {
 }
 
 private struct GeneralTab: View {
+    /// build.sh checks for recordings in the folder it read at start, and the app looks for its
+    /// .building marker in the folder chosen now: the folder stays put until the update ends.
+    let updating: Bool
     @AppStorage("recordMode") private var recordMode = Settings.recordMode()
     @AppStorage("loginItem") private var loginItem = true
     @AppStorage("callsDir") private var callsDir = Settings.callsDir().path
@@ -505,7 +514,7 @@ private struct GeneralTab: View {
                     HStack {
                         Text((callsDir as NSString).abbreviatingWithTildeInPath).truncationMode(.middle).lineLimit(1)
                             .help(callsDir)
-                        Button("Change…", action: chooseFolder).fixedSize()
+                        Button("Change…", action: chooseFolder).fixedSize().disabled(updating)
                     }
                 }
                 Picker("Call language", selection: $language) {

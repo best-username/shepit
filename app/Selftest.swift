@@ -132,6 +132,8 @@ func runSelftest() {
     precondition(Updater.failure("error: Your local changes would be overwritten:\n\tx\nAborting\n")
         == "error: Your local changes would be overwritten:")
     precondition(Updater.failure("something\nlast words\n") == "last words")
+    let failed = Updater.failure("== 6/8 The app\ninstall.sh failed:\nx.swift:3: error: nope\nlinker command failed\n")
+    precondition(failed.hasPrefix("x.swift:3: error: nope\nlinker command failed\n") && failed.contains("Shepit-install.log"))
     // An update is notified once per version on origin, not on every daily check.
     precondition(Updater.isNew(behind: 2, upstream: "abc", notified: nil))
     precondition(!Updater.isNew(behind: 2, upstream: "abc", notified: "abc"))
