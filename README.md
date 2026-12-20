@@ -90,10 +90,12 @@ a recording: `build.sh` refuses.
   right its transcript (search, a click on a time plays the call from there) and its summary
   (Make summary for a call without one, Write again).
 - Auto-recording: when Zoom, Teams, Slack, Telegram, FaceTime and the like hold the microphone for
-  5 s, recording starts by itself (with a notification). Chrome and Safari only when a tab has a
-  call open (Meet, Teams, Zoom on the web): ChatGPT voice or dictation is not recorded. For this
-  macOS asks once for permission to control the browser (Privacy & Security → Automation); without
-  it, browser calls do not auto-start. Other browsers do not auto-start. When the call app has let
+  5 s, recording starts by itself (with a notification). Chrome, Safari and Edge only when a tab has a
+  call open (Meet, Teams, Zoom on the web): ChatGPT voice or dictation is not recorded. Which
+  browsers: Settings → General → "Browsers you call from", which also shows whether macOS lets
+  Shepit read their tabs; macOS asks once, when you tick one or press Allow (Privacy & Security →
+  Automation). Until you tick any, the browsers Shepit may already read count. Other browsers do not
+  auto-start. When the call app has let
   go of the microphone and the call channel has been silent for 30 s, recording stops. A muted
   microphone in a live call does not stop it: while the others are heard, it records. Menu → "When a
   call starts": "Record automatically" (the default), "Ask first" ("Record this call?"; nothing is

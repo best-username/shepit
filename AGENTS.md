@@ -46,8 +46,8 @@ A new behaviour gets a scenario in `tests/test_pipeline.sh` (shell) or a check i
 | `app/Recorder.swift` | one recording = segments `system-N.caf` + `mic-N.caf`; a new segment on any audio device change |
 | `app/MicCapture.swift` | mic via AVAudioEngine, device chosen in settings (`micDevice` UID) or system default |
 | `app/SystemAudioCapture.swift` | system audio via a Core Audio process tap + private aggregate device |
-| `app/Support.swift` | `Paths`, `CallWatch` (which app holds the mic, auto-stop countdown), `QuietCall`, browser tab check (an Apple Event to each running instance, by pid: a script by app name reaches only one), input device list |
-| `app/Settings.swift` | `Settings` (UserDefaults → pipeline env), `Keychain`, `WhisperModel`/`ModelStore`, History, `Updater`, the SwiftUI settings window |
+| `app/Support.swift` | `Paths`, `CallWatch` (which app holds the mic, auto-stop countdown), `QuietCall`, browser tab check (an Apple Event to the instance on the mic, by pid: a script by app name reaches only one; never prompts, the settings ask for the permission), its decisions as pure functions for the selftest, input device list |
+| `app/Settings.swift` | `Settings` (UserDefaults → pipeline env), `Keychain`, `WhisperModel`/`ModelStore`, History, `Updater`, the SwiftUI settings window, `BrowserAccess` (browsers to read tabs in, their Automation permission) |
 | `app/CallsWindow.swift` | the Calls window (menu → Calls…): `CallsModel` (list, transcript lines, summary on request through `runPipeline`, `processing`: the folders a pipeline runs on, none started twice; follows the slug rename by the folder's file number; "Write again" keeps the old summary as `summary-prev.md` until a new one comes), `CallPlayer` (play from a transcript time), `TranscriptLine` / `SummaryBlock` parsers, `callCaption` |
 | `app/Selftest.swift` | `Shepit --selftest` |
 | `app/Info.plist` | bundle name Shepit, usage strings (mic, system audio, Apple Events), localizations en + uk |

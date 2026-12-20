@@ -200,8 +200,12 @@ func runSelftest() {
     precondition(number != nil && fileNumber(named) == number)
 
     // Browsers: only a call open in a tab counts.
+    for helper in ["com.google.Chrome.helper", "com.microsoft.edgemac.helper"] {
+        precondition(callAppPrefixes.contains(where: { helper.hasPrefix($0) }), helper)
+        precondition(browser(onMic: helper) != nil, helper)
+    }
     for url in ["https://meet.google.com/abc-defg-hij", "https://meet.google.com/abc-defg-hij?authuser=1",
-                "https://teams.microsoft.com/v2/", "https://app.zoom.us/wc/123456789/join", "https://us05web.zoom.us/wc/1/start"] {
+                "https://teams.microsoft.com/v2/", "https://teams.cloud.microsoft/", "https://app.zoom.us/wc/123456789/join", "https://us05web.zoom.us/wc/1/start"] {
         precondition(isCallURL(url), url)
     }
     for url in ["https://chatgpt.com/c/123", "https://meet.google.com/landing", "https://meet.google.com/",
@@ -217,6 +221,8 @@ func runSelftest() {
         precondition(joined.urls?.contains(meet) == true && joined.error == 0, "\(answers)")
     }
     precondition(joinTabURLs([denied, denied]).urls == nil && joinTabURLs([denied, denied]).error == -1743)
+    let timedOut = (urls: [String]?.none, error: -1712)
+    precondition(joinTabURLs([denied, timedOut]).error == -1743 && joinTabURLs([timedOut, denied]).error == -1743)
     precondition(joinTabURLs([empty]).urls == [] && joinTabURLs([]).urls == nil && joinTabURLs([]).error == 0)
     // Only the instance that holds the mic is asked: Chrome's audio helper 30 → its browser 20 (not 10).
     let parents: [pid_t: pid_t] = [30: 20, 20: 1]
@@ -230,6 +236,44 @@ func runSelftest() {
     reply.insert(window, at: 1)
     reply.insert(NSAppleEventDescriptor.list(), at: 2)  // a window without tabs
     precondition(eventStrings(reply) == [meet])
+    // The event asks for "URL of every tab of every window" in each browser's own codes (its sdef).
+    func ascii(_ code: FourCharCode) -> String { String(bytes: withUnsafeBytes(of: code.bigEndian, Array.init), encoding: .ascii)! }
+    func level(_ d: NSAppleEventDescriptor) -> (kind: String, key: String, container: NSAppleEventDescriptor) {
+        let r = d.coerce(toDescriptorType: typeAERecord)!
+        return (ascii(r.forKeyword(AEKeyword(keyAEDesiredClass))!.typeCodeValue),
+                ascii(r.forKeyword(AEKeyword(keyAEKeyData))!.typeCodeValue), r.forKeyword(AEKeyword(keyAEContainer))!)
+    }
+    for (name, tab, url) in [("Google Chrome", "CrTb", "URL "), ("Microsoft Edge", "CrTb", "URL "), ("Safari", "bTab", "pURL")] {
+        let property = level(tabURLsSpecifier(browsers.first { $0.name == name }!))
+        let tabs = level(property.container), windows = level(tabs.container)
+        precondition(property.kind == "prop" && property.key == url && tabs.kind == tab && windows.kind == "cwin"
+                     && windows.container.descriptorType == typeNull, name)
+    }
+    // Which browsers are read: the ticked ones; none ticked yet, the allowed ones. The timer never asks
+    // macOS (no dialog), it only tells once about a missing permission, and not for one turned off.
+    let edge = "com.microsoft.edgemac"
+    precondition(browserCheck(edge, chosen: nil, permission: 0) == (true, false))
+    precondition(browserCheck(edge, chosen: nil, permission: -1744) == (false, true))
+    precondition(browserCheck(edge, chosen: [edge], permission: -1743) == (false, true))
+    precondition(browserCheck(edge, chosen: [], permission: 0) == (false, false))
+    precondition(browserCheck(edge, chosen: [], permission: -1744) == (false, false))
+    precondition(!browserOn(edge, chosen: nil, permission: -600))
+    // No answer keeps the last one (a slow check does not end a call); an answer replaces it.
+    precondition(callSiteAfter("meet.google.com", urls: nil) == "meet.google.com")
+    precondition(callSiteAfter("meet.google.com", urls: ["https://chatgpt.com/c/1"]) == nil)
+    precondition(callSiteAfter(nil, urls: [meet]) == "meet.google.com")
+    // Two Chromes on the mic: two helpers, one bundle id; each counts by its own tabs (looked up by pid).
+    let helper = "com.google.Chrome.helper"
+    let holders = [MicHolder(bundle: helper, pid: 1), MicHolder(bundle: helper, pid: 2), MicHolder(bundle: "us.zoom.xos", pid: 3)]
+    let sites: [pid_t: String?] = [1: "", 2: "meet.google.com", 3: nil]
+    precondition(appsInCall(holders, site: { sites[$0.pid]! }).map(\.site) == ["meet.google.com", nil])
+    precondition(appsInCall([holders[0]], site: { sites[$0.pid]! }).isEmpty)  // dictation in Chrome: no call
+    // A recording started by hand during a browser call whose tab is not known still follows that
+    // browser for the auto-stop; once known, the app stays.
+    precondition(recordingApp("", calls: [], holders: [holders[0]]) == helper)
+    precondition(recordingApp("", calls: [("us.zoom.xos", nil)], holders: holders) == "us.zoom.xos")
+    precondition(recordingApp("us.zoom.xos", calls: [], holders: [holders[0]]) == "us.zoom.xos")
+    precondition(recordingApp("", calls: [], holders: []) == "")
 
     // History: call folders only, newest first; title from the summary heading, else the name; a failed run.
     let calls = base.appendingPathComponent("history")

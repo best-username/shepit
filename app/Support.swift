@@ -196,24 +196,77 @@ func writeSilence(_ file: AVAudioFile, format: AVAudioFormat, frames: Int) {
 let callAppPrefixes = [
     "com.google.Chrome", "com.apple.WebKit.GPU", "us.zoom.xos", "com.microsoft.teams",
     "com.tinyspeck.slackmacgap", "com.apple.FaceTime", "com.tdesktop.Telegram", "ru.keepcoder.Telegram",
-    "net.whatsapp.WhatsApp", "com.hnc.Discord", "com.cisco.webexmeetingsapp",
+    "net.whatsapp.WhatsApp", "com.hnc.Discord", "com.cisco.webexmeetingsapp", "com.microsoft.edgemac",
 ]
 
 /// A mic in a browser is a call only with a call open in a tab: ChatGPT voice, dictation and the
-/// like take the mic too. Prefix of the process on the mic → the browser to ask for its tabs.
-/// `tab` and `url` are the Apple Event codes of a tab and its URL in the browser's scripting dictionary.
-typealias Browser = (name: String, bundle: String, tab: String, url: String)
-let browsers: [String: Browser] = [
-    "com.google.Chrome": (name: "Google Chrome", bundle: "com.google.Chrome", tab: "CrTb", url: "URL "),
-    "com.apple.WebKit.GPU": (name: "Safari", bundle: "com.apple.Safari", tab: "bTab", url: "pURL"),
+/// like take the mic too. `prefix`: the process on the mic (Chrome's audio runs in
+/// com.google.Chrome.helper, Safari's in WebKit.GPU); `bundle`: the browser asked for its tabs;
+/// `tab` and `url`: the Apple Event codes of a tab and its URL in that browser's scripting dictionary.
+/// In the order of the settings window.
+typealias Browser = (prefix: String, name: String, bundle: String, tab: String, url: String)
+let browsers: [Browser] = [
+    (prefix: "com.google.Chrome", name: "Google Chrome", bundle: "com.google.Chrome", tab: "CrTb", url: "URL "),
+    (prefix: "com.microsoft.edgemac", name: "Microsoft Edge", bundle: "com.microsoft.edgemac", tab: "CrTb", url: "URL "),
+    (prefix: "com.apple.WebKit.GPU", name: "Safari", bundle: "com.apple.Safari", tab: "bTab", url: "pURL"),
 ]
+
+func browser(onMic bundle: String) -> Browser? { browsers.first { bundle.hasPrefix($0.prefix) } }
+
+/// May Shepit send Apple Events to this app: 0 yes, -1743 denied, -1744 not asked yet, -600 not running.
+/// `askUser` shows macOS's dialog when not asked yet and waits for the answer, so never on the main
+/// thread; the timer never asks (a dialog inside a 2-s tab check closed by itself and came back every 5 s).
+func automationPermission(_ bundle: String, askUser: Bool = false) -> Int {
+    let target = NSAppleEventDescriptor(bundleIdentifier: bundle)
+    return withExtendedLifetime(target) {
+        Int(AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, askUser))
+    }
+}
+
+/// A browser auto-record reads tabs in. `chosen`: the browsers ticked in the settings, nil until
+/// the user ticks any: then those Shepit is allowed to control (a browser that is not running, -600,
+/// is not known to be).
+func browserOn(_ bundle: String, chosen: [String]?, permission: Int) -> Bool {
+    chosen?.contains(bundle) ?? (permission == 0)
+}
+
+/// What a tab check does with a browser on the mic: its tabs are read only when it is on and allowed;
+/// `hint`: tell the user once that it needs the permission (not when they turned it off).
+func browserCheck(_ bundle: String, chosen: [String]?, permission: Int) -> (ask: Bool, hint: Bool) {
+    let on = browserOn(bundle, chosen: chosen, permission: permission)
+    let missing = permission == -1743 || permission == -1744
+    return (on && permission == 0, missing && (chosen == nil || on))
+}
+
+/// The call site of a browser after a check: the host of its first call tab, nil for none. No answer
+/// (a busy browser timed out): the previous answer stands, so a slow tab check does not end a call.
+func callSiteAfter(_ previous: String?, urls: [String]?) -> String? {
+    guard let urls else { return previous }
+    return urls.first(where: isCallURL).flatMap { URLComponents(string: $0)?.host }
+}
+
+/// The call apps of one tick that are in a call; `site` is nil for an app that is not a browser,
+/// "" for a browser with no call tab (or not asked), which is dropped.
+func appsInCall(_ holders: [MicHolder], site: (MicHolder) -> String?) -> [(bundle: String, site: String?)] {
+    holders.compactMap { holder in
+        let s = site(holder)
+        return s == "" ? nil : (holder.bundle, s)
+    }
+}
+
+/// The app whose mic release stops this recording: kept once known. A recording started by hand
+/// takes the first app in a call, else the first call app on the mic (a browser whose tabs are not
+/// known): with none, a hand-started recording during a browser call never armed the auto-stop.
+func recordingApp(_ current: String, calls: [(bundle: String, site: String?)], holders: [MicHolder]) -> String {
+    current.isEmpty ? calls.first?.bundle ?? holders.first?.bundle ?? "" : current
+}
 
 /// A Meet meeting (not its start page), Teams on the web, Zoom's web client.
 func isCallURL(_ string: String) -> Bool {
     guard let url = URLComponents(string: string), let host = url.host?.lowercased() else { return false }
     switch host {
     case "meet.google.com": return url.path.range(of: #"^/[a-z]{3}-[a-z]{4}-[a-z]{3}"#, options: .regularExpression) != nil
-    case "teams.microsoft.com", "teams.live.com": return true
+    case "teams.microsoft.com", "teams.cloud.microsoft", "teams.live.com": return true
     default: return (host == "zoom.us" || host.hasSuffix(".zoom.us")) && url.path.contains("/wc/")
     }
 }
@@ -237,12 +290,12 @@ func instancesToAsk(_ instances: [pid_t], micProcess: pid_t?, parent: (pid_t) ->
     return instances
 }
 
-/// The answers of the instances asked, joined: every URL of those that answered; nil with the last
-/// error number when none did (-1743: Shepit is not allowed to control the browser, System
-/// Settings → Privacy & Security → Automation); nil and 0 when none is running.
+/// The answers of the instances asked, joined: every URL of those that answered; nil with an error
+/// number when none did, -1743 (not allowed) before any other; nil and 0 when none is running.
 func joinTabURLs(_ answers: [(urls: [String]?, error: Int)]) -> (urls: [String]?, error: Int) {
     let answered = answers.compactMap(\.urls)
-    return answered.isEmpty ? (nil, answers.last?.error ?? 0) : (answered.flatMap { $0 }, 0)
+    let errors = answers.map(\.error).filter { $0 != 0 }
+    return answered.isEmpty ? (nil, errors.contains(-1743) ? -1743 : errors.last ?? 0) : (answered.flatMap { $0 }, 0)
 }
 
 /// The texts in an Apple Event reply: one text, or those in nested lists (tabs within windows).
@@ -259,11 +312,8 @@ func parentPID(_ pid: pid_t) -> pid_t? {
     return info.kp_eproc.e_ppid
 }
 
-/// URLs of the open tabs of a browser, from the instance that holds the mic (see instancesToAsk).
-/// Each instance gets its own Apple Event, addressed by process id: a script that names the app
-/// reaches one instance only (JXA's Application(pid) too), and a second Chrome (Playwright's, with
-/// no windows) hid the call tab in the first one. 2 s per instance at most: this runs in the timer.
-func browserTabURLs(_ browser: Browser, micProcess: pid_t?) -> (urls: [String]?, error: Int) {
+/// "URL of every tab of every window" in the browser's terms, the object of the get-data event.
+func tabURLsSpecifier(_ browser: Browser) -> NSAppleEventDescriptor {
     func code(_ s: String) -> FourCharCode { s.utf8.reduce(0) { $0 << 8 | FourCharCode($1) } }
     func specifier(_ kind: String, form: Int, _ data: NSAppleEventDescriptor,
                    _ container: NSAppleEventDescriptor) -> NSAppleEventDescriptor {
@@ -279,9 +329,17 @@ func browserTabURLs(_ browser: Browser, micProcess: pid_t?) -> (urls: [String]?,
         return specifier(kind, form: formAbsolutePosition,
                          NSAppleEventDescriptor(descriptorType: typeAbsoluteOrdinal, bytes: &all, length: 4)!, container)
     }
-    // URL of every tab of every window
-    let urls = specifier("prop", form: formPropertyID, NSAppleEventDescriptor(typeCode: code(browser.url)),
-                         every(browser.tab, of: every("cwin", of: .null())))
+    return specifier("prop", form: formPropertyID, NSAppleEventDescriptor(typeCode: code(browser.url)),
+                     every(browser.tab, of: every("cwin", of: .null())))
+}
+
+/// URLs of the open tabs of a browser, from the instance that holds the mic (see instancesToAsk).
+/// Each instance gets its own Apple Event, addressed by process id: a script that names the app
+/// reaches one instance only (JXA's Application(pid) too), and a second Chrome (Playwright's, with
+/// no windows) hid the call tab in the first one. Waits up to 2 s per instance: off the main thread.
+/// Ask automationPermission first: without a grant this event shows macOS's dialog.
+func browserTabURLs(_ browser: Browser, micProcess: pid_t?) -> (urls: [String]?, error: Int) {
+    let urls = tabURLsSpecifier(browser)
     let instances = NSRunningApplication.runningApplications(withBundleIdentifier: browser.bundle).map(\.processIdentifier)
     return joinTabURLs(instancesToAsk(instances, micProcess: micProcess, parent: parentPID).map { pid in
         let event = NSAppleEventDescriptor(eventClass: AEEventClass(kAECoreSuite), eventID: AEEventID(kAEGetData),
