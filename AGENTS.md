@@ -85,8 +85,8 @@ A failure logs `error: <step>` (the History tab shows it as failed) and notifies
 removes half-written files.
 
 Environment (the app sets it from its settings; by hand the defaults apply):
-`CALLS_DIR` (~/Calls), `CALLREC_LANG` (a Whisper code or auto; the app's default is the system
-language if offered, else auto; the summary is written in it), `CALLREC_UI_LANG` (uk | en, the transcript labels; default as the UI), `CALLREC_MODEL` (Whisper model path),
+`CALLS_DIR` (~/Calls), `CALLREC_LANG` (a Whisper code or auto; the app's default is auto, not the
+system language; the summary is written in it), `CALLREC_UI_LANG` (uk | en, the transcript labels; default as the UI), `CALLREC_MODEL` (Whisper model path),
 `CALLREC_SUMMARY` (claude | codex | api | none), `CALLREC_DIARIZE` (off | on), `CALLREC_SPEAKERS`,
 `CALLREC_SPEAKER_THRESHOLD`, `CALLREC_SUMMARY_MODEL` / `_EFFORT` (Claude Code:
 sonnet / high), `CALLREC_CODEX_MODEL` (unset = Codex's default), `CALLREC_API_URL` / `_MODEL` / `_KEY`,

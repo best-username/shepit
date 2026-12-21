@@ -73,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // system (welcomed, no language) had Ukrainian as the default: they keep it.
         if UserDefaults.standard.string(forKey: "language") == nil {
             let welcomed = UserDefaults.standard.bool(forKey: "welcomed")
-            UserDefaults.standard.set(welcomed ? "uk" : Settings.defaultLanguage(), forKey: "language")
+            UserDefaults.standard.set(welcomed ? "uk" : Settings.defaultLanguage, forKey: "language")
         }
         // First launch (right after install.sh): show the settings, so a new Mac is set up there.
         if !UserDefaults.standard.bool(forKey: "welcomed") {

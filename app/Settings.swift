@@ -21,14 +21,9 @@ enum Settings {
         return defaults.object(forKey: "autoStart") as? Bool == false ? "off" : "auto"
     }
 
-    /// The call languages of the settings window (Whisper codes), besides auto.
-    static let callLanguages = ["uk", "en", "pl", "de", "fr", "es", "it", "pt"]
-
-    /// Until the user picks: the system language if Whisper is offered it here, else auto.
-    static func defaultLanguage(_ preferred: [String] = Locale.preferredLanguages) -> String {
-        let code = preferred.first.map { String($0.prefix { $0 != "-" }) } ?? ""
-        return callLanguages.contains(code) ? code : "auto"
-    }
+    /// Until the user picks, the call language is detected: the macOS language is the UI's, not
+    /// the calls' (a Ukrainian call on an English Mac must not be forced to English).
+    static let defaultLanguage = "auto"
 
     /// process-call.sh reads these; run by hand it falls back to ~/Calls, auto, Claude Code.
     /// After a call the summary is written unless `summaryAuto` is off (then only on request:
@@ -39,7 +34,7 @@ enum Settings {
         var env = base
         env["PATH"] = "/opt/homebrew/bin:\(Paths.home.path)/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         env["CALLS_DIR"] = callsDir(defaults).path
-        env["CALLREC_LANG"] = defaults.string(forKey: "language") ?? defaultLanguage()
+        env["CALLREC_LANG"] = defaults.string(forKey: "language") ?? defaultLanguage
         env["CALLREC_MODEL"] = WhisperModel.selected(defaults).path.path
         env["CALLREC_DIARIZE"] = defaults.bool(forKey: "diarize") ? "on" : "off"  // off by default
         let summary = defaults.string(forKey: "summary") ?? defaultSummary()
@@ -488,7 +483,7 @@ private struct GeneralTab: View {
     @AppStorage("recordMode") private var recordMode = Settings.recordMode()
     @AppStorage("loginItem") private var loginItem = true
     @AppStorage("callsDir") private var callsDir = Settings.callsDir().path
-    @AppStorage("language") private var language = Settings.defaultLanguage()
+    @AppStorage("language") private var language = Settings.defaultLanguage
     @AppStorage("micDevice") private var micDevice = ""
     @AppStorage("diarize") private var diarize = false
 
