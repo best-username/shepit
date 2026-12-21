@@ -120,10 +120,10 @@ Shepit (version and updates: `git pull` + `install.sh` in one button). The main 
 
 - **Folder** for calls (`~/Calls` by default). Old calls stay where they were; `glossary.md` is
   copied into the new folder.
-- **Call language** (by default the system language if it is on the list, else detected
-  automatically): Ukrainian, English, Polish, German, French, Spanish, Italian, Portuguese or "Detect
-  automatically" (Whisper detects the language separately for you and for the others from the first
-  30 s; with speakers told apart, for every turn). Whisper knows ~100 languages; for others:
+- **Call language** (by default detected automatically): Ukrainian, English, Polish, German,
+  French, Spanish, Italian, Portuguese or "Detect automatically" (Whisper detects the language
+  separately for you and for the others from the first 30 s; with speakers told apart, for every
+  turn). Whisper knows ~100 languages; for others:
   `defaults write local.callrecorder language <code>`. The summary is written in this language.
 - **Tell the speakers apart by voice** (off by default): the others become Speaker 1, 2, … instead
   of one "Others", counted from their voices (locally, with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)).

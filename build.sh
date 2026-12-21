@@ -30,12 +30,21 @@ COMMIT="$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null || echo dev)$(git -C
 codesign --force --sign - --identifier local.callrecorder \
   -r='designated => identifier "local.callrecorder"' "$OUT"
 
+# From here until the old app is gone the app starts no recording (app/Support.swift isBuilding).
+# One status tick (1 s) later, a recording started just before the marker shows in no_recording.
+MARK="$CALLS/.building"
+mkdir -p "$CALLS" && touch "$MARK"
+trap 'rm -f "$MARK"' EXIT
+sleep 2
 no_recording
-pkill -x Shepit 2>/dev/null || true
+# -a: the in-app update runs this script as the app's child, and pkill skips its own ancestors
+# without -a, so the old app would stay up and `open` below would only bring it to the front.
+pkill -a -x Shepit 2>/dev/null || true
 pkill -x CallRecorder 2>/dev/null || true  # the app before the rename
 mkdir -p "$HOME/Applications"
 rm -rf "$DEST" "$HOME/Applications/CallRecorder.app"
 cp -R "$OUT" "$DEST"
+rm -f "$MARK"  # before open: the new build may start recording at once
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST"
 open -g "$DEST"
 echo "built: $DEST"

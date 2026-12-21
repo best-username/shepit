@@ -53,7 +53,7 @@ A new behaviour gets a scenario in `tests/test_pipeline.sh` (shell) or a check i
 | `app/Info.plist` | bundle name Shepit, usage strings (mic, system audio, Apple Events), localizations en + uk |
 | `app/uk.lproj/`, `app/en.lproj/` | UI translations; `build.sh` copies them into the bundle |
 | `build.sh` | `swiftc` → ad-hoc codesign → `~/Applications/Shepit.app`, writes repo path + commit into Info.plist |
-| `install.sh` | one-step setup on a new Mac; also what the in-app updater runs after `git pull --ff-only` |
+| `install.sh` | one-step setup on a new Mac; also what the in-app updater runs after `git pull --ff-only`; its numbered steps (`== 3/8 …`) are the updater's progress bar |
 | `call` | CLI front: sends `callrec://` URLs, waits for `<calls>/.current`, tails the call's `log.txt` |
 | `process-call.sh` | the pipeline (below) |
 | `merge.py`, `clean.py` | segment merge to stereo; echo cancel (LocalVQE) and levelling |
@@ -85,8 +85,8 @@ A failure logs `error: <step>` (the History tab shows it as failed) and notifies
 removes half-written files.
 
 Environment (the app sets it from its settings; by hand the defaults apply):
-`CALLS_DIR` (~/Calls), `CALLREC_LANG` (a Whisper code or auto; the app's default is the system
-language if offered, else auto; the summary is written in it), `CALLREC_UI_LANG` (uk | en, the transcript labels; default as the UI), `CALLREC_MODEL` (Whisper model path),
+`CALLS_DIR` (~/Calls), `CALLREC_LANG` (a Whisper code or auto; the app's default is auto, not the
+system language; the summary is written in it), `CALLREC_UI_LANG` (uk | en, the transcript labels; default as the UI), `CALLREC_MODEL` (Whisper model path),
 `CALLREC_SUMMARY` (claude | codex | api | none), `CALLREC_DIARIZE` (off | on), `CALLREC_SPEAKERS`,
 `CALLREC_SPEAKER_THRESHOLD`, `CALLREC_SUMMARY_MODEL` / `_EFFORT` (Claude Code:
 sonnet / high), `CALLREC_CODEX_MODEL` (unset = Codex's default), `CALLREC_API_URL` / `_MODEL` / `_KEY`,
@@ -112,7 +112,7 @@ logs its reason and fails the step. The settings window opens once on the first 
 - Settings: `defaults read local.callrecorder` (keys: callsDir, language, summary, summaryModel,
   summaryEffort, codexModel, welcomed, apiURL, apiModel, recordMode (auto | ask | off; unset: autoStart false → off, else auto), diarize, loginItem, quietMinutes, maxHours, whisperModel,
   micDevice, settingsTab, summaryAuto, browsersOff (bundle ids of the browsers unticked in General)). API key: Keychain service `local.callrecorder`, account `summary-api-key`.
-- Updater log: `~/Library/Logs/Shepit-update.log`. App errors: `log show --predicate 'process == "Shepit"' --last 10m`
+- Updater log: `~/Library/Logs/Shepit-update.log` (git), `~/Library/Logs/Shepit-install.log` (install.sh). App errors: `log show --predicate 'process == "Shepit"' --last 10m`
   (use `/usr/bin/log` in zsh).
 
 ## UI languages

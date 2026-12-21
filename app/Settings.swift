@@ -21,14 +21,9 @@ enum Settings {
         return defaults.object(forKey: "autoStart") as? Bool == false ? "off" : "auto"
     }
 
-    /// The call languages of the settings window (Whisper codes), besides auto.
-    static let callLanguages = ["uk", "en", "pl", "de", "fr", "es", "it", "pt"]
-
-    /// Until the user picks: the system language if Whisper is offered it here, else auto.
-    static func defaultLanguage(_ preferred: [String] = Locale.preferredLanguages) -> String {
-        let code = preferred.first.map { String($0.prefix { $0 != "-" }) } ?? ""
-        return callLanguages.contains(code) ? code : "auto"
-    }
+    /// Until the user picks, the call language is detected: the macOS language is the UI's, not
+    /// the calls' (a Ukrainian call on an English Mac must not be forced to English).
+    static let defaultLanguage = "auto"
 
     /// process-call.sh reads these; run by hand it falls back to ~/Calls, auto, Claude Code.
     /// After a call the summary is written unless `summaryAuto` is off (then only on request:
@@ -39,7 +34,7 @@ enum Settings {
         var env = base
         env["PATH"] = "/opt/homebrew/bin:\(Paths.home.path)/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         env["CALLS_DIR"] = callsDir(defaults).path
-        env["CALLREC_LANG"] = defaults.string(forKey: "language") ?? defaultLanguage()
+        env["CALLREC_LANG"] = defaults.string(forKey: "language") ?? defaultLanguage
         env["CALLREC_MODEL"] = WhisperModel.selected(defaults).path.path
         env["CALLREC_DIARIZE"] = defaults.bool(forKey: "diarize") ? "on" : "off"  // off by default
         let summary = defaults.string(forKey: "summary") ?? defaultSummary()
@@ -323,16 +318,25 @@ final class History: ObservableObject {
 final class Updater: ObservableObject {
     enum State: Equatable { case unknown, checking, upToDate, available(Int), updating, failed(String) }
     @Published var state = State.unknown
+    /// The install.sh step running now, from its log; nil before the first one (git pull).
+    @Published var step: Step?
+    /// Set by the app: no update starts during a recording.
+    @Published var recording = false
+    struct Step: Equatable { let n: Int, total: Int, title: String }
+    private var progress: Timer?
     static let log = Paths.home.appendingPathComponent("Library/Logs/Shepit-update.log")
+    static let installLog = Paths.home.appendingPathComponent("Library/Logs/Shepit-install.log")
     /// Called once per new version on origin (not on every daily check) with the number of new commits.
     var onNewVersion: ((Int) -> Void)?
 
     func check() {
+        guard state != .updating else { return }  // the daily check would end the folder lock and the progress
         state = .checking
         // The commit this app was built from (build.sh; "+" marks local edits). Unknown → "-".
         let build = ((Bundle.main.object(forInfoDictionaryKey: "ShepitCommit") as? String) ?? "").filter(\.isHexDigit)
         let sinceBuild = build.isEmpty ? "echo -" : "{ git rev-list --count \(build)..@{u} 2>/dev/null || echo -; }"
         run("git fetch -q && git rev-list --count HEAD..@{u} && \(sinceBuild) && git rev-parse @{u}") { ok, out in
+            guard self.state != .updating else { return }  // an update started while this check ran
             let lines = out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
             let behind = Self.behind(head: lines.first.flatMap { Int($0) } ?? 0,
                                      sinceBuild: lines.count > 1 ? Int(lines[1]) : nil)
@@ -362,27 +366,58 @@ final class Updater: ObservableObject {
     /// what is there, then build.sh quits this app and opens the new build; refused mid-recording.
     /// Local edits in the clone (an agent fixing the install, say) make `git pull` stop with
     /// "Aborting": checked first, so the window names the files instead.
+    /// install.sh writes to its own log, not to this app's pipe: build.sh quits the app halfway
+    /// through, and the rest of install.sh would die writing to the closed pipe (SIGPIPE).
     func update() {
+        guard !recording else { return }
         state = .updating
+        step = nil
+        try? "".write(to: Self.installLog, atomically: true, encoding: .utf8)  // no steps of the last run
+        progress = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.step = Self.lastStep((try? String(contentsOf: Self.installLog, encoding: .utf8)) ?? "")
+        }
         let script = """
             changed="$(git status --porcelain --untracked-files=no | cut -c4- | tr '\\n' ' ')"
             [ -z "$changed" ] || { echo "\(Self.localChanges) $changed"; exit 3; }
-            git pull --ff-only -q && ./install.sh
+            git pull --ff-only -q || exit
+            mkdir -p "\(Self.installLog.deletingLastPathComponent().path)"
+            ./install.sh > "\(Self.installLog.path)" 2>&1 || { echo "\(Self.installFailed)"; tr '\\r' '\\n' < "\(Self.installLog.path)" | tail -n 20; exit 1; }
             """
         run(script) { ok, out in
-            if !ok { self.state = .failed(Self.failure(out)) }
+            self.progress?.invalidate()
+            self.step = nil
+            // Success ends with build.sh quitting this app; still running means the restart did not happen.
+            self.state = .failed(ok ? String(localized: "The new version is installed, but Shepit did not restart: quit it from the menu and open it again")
+                                    : Self.failure(out))
         }
     }
 
+    /// The last "== n/total title" line install.sh printed.
+    static func lastStep(_ log: String) -> Step? {
+        log.split(separator: "\n").reversed().lazy.compactMap { line -> Step? in
+            guard line.hasPrefix("== ") else { return nil }
+            let parts = line.dropFirst(3).split(separator: " ", maxSplits: 1)
+            let nums = parts.first?.split(separator: "/").compactMap { Int($0) } ?? []
+            guard nums.count == 2, parts.count == 2 else { return nil }
+            return Step(n: nums[0], total: nums[1], title: String(parts[1]))
+        }.first
+    }
+
     static let localChanges = "local changes:"
+    static let installFailed = "install.sh failed:"
 
     /// What to show for a failed update: the files changed in the clone, else git's own error
-    /// line (the last line of a refused pull is a bare "Aborting"), else the last line.
+    /// line (the last line of a refused pull is a bare "Aborting"), else the last line. A failed
+    /// install.sh shows its whole tail: the cause (a compiler error, say) comes before the last line.
     static func failure(_ out: String) -> String {
         let lines = out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         if let files = lines.first(where: { $0.hasPrefix(localChanges) })?.dropFirst(localChanges.count) {
             let names = files.trimmingCharacters(in: .whitespaces)
             return String(localized: "Changed by hand in the Shepit folder: \(names). The update would overwrite it: run git stash there, then Update.")
+        }
+        if let i = lines.firstIndex(of: installFailed) {
+            let tail = lines[(i + 1)...].filter { !$0.isEmpty }
+            return (tail + [String(localized: "see \(installLog.path)")]).joined(separator: "\n")
         }
         return lines.first { $0.hasPrefix("error:") || $0.hasPrefix("fatal:") } ?? lines.last(where: { !$0.isEmpty })
             ?? String(localized: "see \(log.path)")
@@ -439,7 +474,7 @@ struct SettingsView: View {
             case "summary": SummaryTab()
             case "advanced": AdvancedTab()
             case "about": AboutTab(updater: updater)
-            default: GeneralTab()
+            default: GeneralTab(updating: updater.state == .updating)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
@@ -478,10 +513,13 @@ private func note(_ text: String) -> some View {
 }
 
 private struct GeneralTab: View {
+    /// build.sh checks for recordings in the folder it read at start, and the app looks for its
+    /// .building marker in the folder chosen now: the folder stays put until the update ends.
+    let updating: Bool
     @AppStorage("recordMode") private var recordMode = Settings.recordMode()
     @AppStorage("loginItem") private var loginItem = true
     @AppStorage("callsDir") private var callsDir = Settings.callsDir().path
-    @AppStorage("language") private var language = Settings.defaultLanguage()
+    @AppStorage("language") private var language = Settings.defaultLanguage
     @AppStorage("micDevice") private var micDevice = ""
     @AppStorage("diarize") private var diarize = false
     @ObservedObject private var access = BrowserAccess.shared
@@ -523,7 +561,7 @@ private struct GeneralTab: View {
                     HStack {
                         Text((callsDir as NSString).abbreviatingWithTildeInPath).truncationMode(.middle).lineLimit(1)
                             .help(callsDir)
-                        Button("Change…", action: chooseFolder).fixedSize()
+                        Button("Change…", action: chooseFolder).fixedSize().disabled(updating)
                     }
                 }
                 Picker("Call language", selection: $language) {
@@ -746,11 +784,24 @@ private struct AboutTab: View {
                     Text(status)
                     Spacer()
                     if case .available = updater.state {
-                        Button("Update") { updater.update() }
+                        Button("Update") { updater.update() }.disabled(updater.recording)
                     } else {
                         Button("Check") { updater.check() }
                             .disabled(updater.state == .checking || updater.state == .updating)
                     }
+                }
+                if updater.state == .updating {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let step = updater.step {
+                            ProgressView(value: Double(step.n), total: Double(max(step.total, step.n)))
+                            Text("Step \(step.n) of \(step.total): \(step.title)").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            ProgressView()
+                            Text("Downloading the update").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                } else if updater.recording, case .available = updater.state {
+                    Text("Update after the call: a recording is in progress").font(.caption).foregroundStyle(.secondary)
                 }
                 note("Installed from git: an update is git pull and ./install.sh (installs what is new and rebuilds). Checks by itself once a day. Never updates during a recording.")
             }

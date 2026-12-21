@@ -9,6 +9,7 @@ enum Paths {
     static let home = FileManager.default.homeDirectoryForCurrentUser
     static var calls: URL { Settings.callsDir() }  // chosen in the settings window
     static var current: URL { calls.appendingPathComponent(".current") }
+    static var building: URL { calls.appendingPathComponent(".building") }  // build.sh, see isBuilding
     static let repo = (Bundle.main.object(forInfoDictionaryKey: "CallRecorderRepo") as? String)
         .map { URL(fileURLWithPath: $0) } ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)  // a swiftc check build
     static let pipeline = repo.appendingPathComponent("process-call.sh")
@@ -67,6 +68,15 @@ func appendLog(_ folder: URL, _ message: String) {
 func writeCurrent(_ folder: URL, request: String) {
     try? FileManager.default.createDirectory(at: Paths.calls, withIntermediateDirectories: true)
     try? "\(folder.path)\n\(request)\n".write(to: Paths.current, atomically: true, encoding: .utf8)
+}
+
+/// build.sh is about to quit this app for a new build: it creates `<calls>/.building` before its
+/// last recording check and deletes it once the old app is gone. A recording started then would be
+/// killed, so none starts. Older than a minute, the file is a leftover of a killed build.
+func isBuilding(_ marker: URL = Paths.building, now: Date = Date()) -> Bool {
+    guard let made = (try? FileManager.default.attributesOfItem(atPath: marker.path))?[.modificationDate] as? Date
+    else { return false }
+    return now.timeIntervalSince(made) < 60
 }
 
 /// Peak meter fed from an audio thread and read by the UI timer once a second.
