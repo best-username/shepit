@@ -99,6 +99,7 @@ run_brew_setup "" "$OLD/call"
 [ ! -e "$T/brew.calls" ] || fail "brew setup: called brew ($(cat "$T/brew.calls"))"
 grep -qE '^(Next|Далі): call --test' "$T/out" || fail "brew setup: no call --test hint"
 done_shown || fail "brew setup: Done not shown"
+grep -qE 'no longer needs the clone|більше не потрібен' "$T/out" || fail "brew setup: no word that the clone can go"
 
 run_brew_setup "$OPT" "$T/elsewhere/call"   # already Homebrew's (an upgrade); someone else's call link
 [ "$rc" = 0 ] || fail "brew setup again: exit $rc"
@@ -115,6 +116,10 @@ rm "$T/bin/tar"
 [ "$rc" = 0 ] || fail "brew setup from a clone with no models: exit $rc"
 done_shown || fail "brew setup from a clone with no models: Done not shown"
 rmdir "$OLD/models" && mv "$OLD/models.full" "$OLD/models"
+
+FAKE_BUILD_RC=1 run_brew_setup "" "$OLD/call"   # from git, the app refused (a recording): the clone is still needed
+[ "$rc" != 0 ] || fail "brew setup from git, failed app install: exit 0"
+! grep -qE 'no longer needs the clone|більше не потрібен' "$T/out" || fail "brew setup: told to delete the clone the app still runs from"
 
 FAKE_BUILD_RC=1 run_brew_setup "$OPT" "$T/elsewhere/call"   # e.g. refused during a recording
 [ "$rc" != 0 ] || fail "brew setup, failed app install: exit 0"

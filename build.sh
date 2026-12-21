@@ -53,6 +53,11 @@ no_recording
 if [ "$MODE" = --install ]; then
   OUT="${2:?usage: build.sh --install APP}"
   [ -x "$OUT/Contents/MacOS/Shepit" ] || { echo "build: no Shepit.app at $OUT" >&2; exit 1; }
+  # The install deletes $DEST first: a source inside it would be gone before the copy.
+  if [ -d "$DEST" ]; then
+    case "$(cd -P "$OUT" && pwd)/" in "$(cd -P "$DEST" && pwd)/"*)
+      echo "build: $OUT is the installed app itself" >&2; exit 1 ;; esac
+  fi
 else
   OUT="$HERE/.build/Shepit.app"
   build

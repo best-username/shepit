@@ -44,8 +44,7 @@ else
     done
     # install.sh linked ~/.local/bin/call to the clone; Homebrew's call takes over.
     if [ "$(readlink "$HOME/.local/bin/call" 2>/dev/null)" = "$old/call" ]; then rm -f "$HOME/.local/bin/call"; fi
-    t "Клон $old більше не потрібен Shepit: його можна видалити, коли захочеш." \
-      "Shepit no longer needs the clone at $old: delete it whenever you like."
+    migrated="$old"  # the clone is still the installed app's pipeline until the app below is in place
   fi
 fi
 
@@ -99,6 +98,8 @@ else
   # Only this copy opens callrec:// links, not the build left in Homebrew's folder.
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
     -u "$(cd -P "$BREW/Shepit.app" && pwd)" 2>/dev/null || true
+  [ -z "${migrated:-}" ] || t "Клон $migrated більше не потрібен Shepit: його можна видалити, коли захочеш." \
+    "Shepit no longer needs the clone at $migrated: delete it whenever you like."
 fi
 
 say "$(t "Готово" "Done")"
