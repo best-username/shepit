@@ -106,7 +106,7 @@ func runSelftest() {
     var keyReads = 0
     let key = { () -> String? in keyReads += 1; return "sk-test" }
     var env = Settings.pipelineEnvironment([:], settings, apiKey: key)
-    precondition(env["CALLS_DIR"] == Paths.home.appendingPathComponent("Calls").path && env["CALLREC_LANG"] == Settings.defaultLanguage())
+    precondition(env["CALLS_DIR"] == Paths.home.appendingPathComponent("Calls").path && env["CALLREC_LANG"] == Settings.defaultLanguage && Settings.defaultLanguage == "auto")
     precondition(env["CALLREC_DIARIZE"] == "off")  // speakers by voice: off until turned on
     settings.set(true, forKey: "diarize")
     precondition(Settings.pipelineEnvironment([:], settings, apiKey: key)["CALLREC_DIARIZE"] == "on")
@@ -157,10 +157,6 @@ func runSelftest() {
     modes.set("ask", forKey: "recordMode"); precondition(Settings.recordMode(modes) == "ask")
     modes.set("bogus", forKey: "recordMode"); precondition(Settings.recordMode(modes) == "off")
     modes.removePersistentDomain(forName: "shepit-selftest-mode")
-
-    // The call language follows the system's first language when Whisper is offered it, else auto.
-    precondition(Settings.defaultLanguage(["pl-PL", "en-US"]) == "pl" && Settings.defaultLanguage(["en"]) == "en")
-    precondition(Settings.defaultLanguage(["ja-JP", "uk-UA"]) == "auto" && Settings.defaultLanguage([]) == "auto")
 
     // Unset, the summary goes to what is installed: Claude Code, else Codex, else nobody.
     precondition(Settings.defaultSummary { _ in "/x" } == "claude")
