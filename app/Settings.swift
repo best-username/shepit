@@ -371,7 +371,8 @@ final class Updater: ObservableObject {
     /// The version in the formula's url line: `url ".../refs/tags/v0.6.tar.gz"` → "0.6".
     static func formulaVersion(_ formula: String) -> String? {
         guard let line = formula.split(separator: "\n").first(where: { $0.hasPrefix("  url ") }),
-              let tag = line.range(of: "/refs/tags/v"), let end = line.range(of: ".tar.gz") else { return nil }
+              let tag = line.range(of: "/refs/tags/v"),
+              let end = line.range(of: ".tar.gz", range: tag.upperBound..<line.endIndex) else { return nil }
         return String(line[tag.upperBound..<end.lowerBound])
     }
 
@@ -798,6 +799,8 @@ private struct AboutTab: View {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(Updater.brewUpgrade, forType: .string)
                         }
+                        // after brew upgrade, Check finds the new keg and offers Update
+                        Button("Check") { updater.check() }
                     } else {
                         Button("Check") { updater.check() }
                             .disabled(updater.state == .checking || updater.state == .updating)

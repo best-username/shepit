@@ -139,6 +139,7 @@ func runSelftest() {
     precondition(!Updater.isNewer("0.6", than: "0.6") && !Updater.isNewer("0.5", than: "0.6") && !Updater.isNewer("0.7", than: ""))
     precondition(Updater.formulaVersion("class Shepit < Formula\n  desc \"x\"\n  url \"https://github.com/best-username/shepit/archive/refs/tags/v0.6.1.tar.gz\"\n    url \"https://x/refs/tags/v9.tar.gz\"\n") == "0.6.1")
     precondition(Updater.formulaVersion("404: Not Found") == nil)
+    precondition(Updater.formulaVersion("  url \"https://x/a.tar.gz/refs/tags/v0.7\"\n") == nil)  // no crash on a reversed range
     precondition(Updater.isNew(behind: 2, upstream: "abc", notified: nil))
     precondition(!Updater.isNew(behind: 2, upstream: "abc", notified: "abc"))
     precondition(Updater.isNew(behind: 3, upstream: "def", notified: "abc"))
