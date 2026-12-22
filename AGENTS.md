@@ -178,6 +178,7 @@ the same keys, add it to `CFBundleLocalizations`, and teach `t` in the scripts.
   (`ln -s ../../models models` in the worktree) before processing a recording there. After the
   merge, in the main clone: `git pull --ff-only`, then `./build.sh` again.
 - Plans and ideas are GitHub issues; a PR that closes one says `Closes #N`.
+- Which version a release gets, and how a release is made: CONTRIBUTING.md → Versions and releases.
 - Releases: installs track `stable` (cloned with `-b stable`; daily check `git rev-list HEAD..@{u}`).
   A release (from a `main` pulled after the merge) is `git push origin main:stable` plus a tag `vX.Y` (match
   `CFBundleShortVersionString` in `app/Info.plist`), so run the tests before it. The tag also runs
