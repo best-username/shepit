@@ -1,11 +1,18 @@
 #!/bin/bash
 # One-step setup on a new Mac: ./install.sh in the cloned repo. Safe to run again; each step is
 # skipped when already done. Needs Apple Silicon, macOS 15+, Homebrew; ~1 GB of models.
+# Installed with Homebrew it runs as shepit-setup (SHEPIT_HOMEBREW = the formula's opt prefix): the
+# formula has installed the tools and built the app, so it fetches the models into
+# ~/Library/Application Support/Shepit, brings them over from a git install, and puts the app in place.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
+BREW="${SHEPIT_HOMEBREW:-}"
 M="$HERE/models"
+[ -z "$BREW" ] || M="$HOME/Library/Application Support/Shepit/models"
 # Steps are numbered ("== 3/8 ..."): the in-app update shows them as its progress (Updater.lastStep).
-STEPS="$(grep -c '^say ' "$0")" STEP=0
+# The count is per mode (tests/test_install.sh checks that Done is the last one in both).
+STEPS=8 STEP=0
+[ -z "$BREW" ] || STEPS=5
 say() { STEP=$((STEP + 1)); printf '\n== %s/%s %s\n' "$STEP" "$STEPS" "$*"; }
 # Messages in the language of Shepit's UI: the first of uk/en among the app's own, else the system's,
 # preferred languages (what macOS picks for the app), else English.
@@ -15,11 +22,31 @@ t() { if [ -n "$UK" ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
 
 [ "$(uname -m)" = arm64 ] || { t "Потрібен Mac на Apple Silicon" "Shepit needs a Mac with Apple Silicon" >&2; exit 1; }
 [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 15 ] || { t "Потрібна macOS 15 або новіша" "Shepit needs macOS 15 or later" >&2; exit 1; }
-xcode-select -p >/dev/null 2>&1 || { xcode-select --install || true; t "Встанови Command Line Tools і запусти ./install.sh ще раз" "Install the Command Line Tools, then run ./install.sh again" >&2; exit 1; }
-command -v brew >/dev/null || { t "Потрібен Homebrew: https://brew.sh" "Shepit needs Homebrew: https://brew.sh" >&2; exit 1; }
+[ -n "$BREW" ] || xcode-select -p >/dev/null 2>&1 || { xcode-select --install || true; t "Встанови Command Line Tools і запусти ./install.sh ще раз" "Install the Command Line Tools, then run ./install.sh again" >&2; exit 1; }
+[ -n "$BREW" ] || command -v brew >/dev/null || { t "Потрібен Homebrew: https://brew.sh" "Shepit needs Homebrew: https://brew.sh" >&2; exit 1; }
 
-say "Homebrew: whisper.cpp, uv, jq"
-for f in whisper.cpp uv jq; do brew list --formula "$f" >/dev/null 2>&1 || brew install "$f"; done
+if [ -z "$BREW" ]; then
+  say "Homebrew: whisper.cpp, uv, jq"
+  for f in whisper.cpp uv jq; do brew list --formula "$f" >/dev/null 2>&1 || brew install "$f"; done
+else
+  # From a git install: the app names its clone; its models are cloned (APFS, no extra space), not
+  # downloaded again. LocalVQE is the formula's own. The clone itself is left as it is.
+  old="$(/usr/libexec/PlistBuddy -c "Print :CallRecorderRepo" "$HOME/Applications/Shepit.app/Contents/Info.plist" 2>/dev/null || true)"
+  if [ -n "$old" ] && [ -d "$old/models" ] && [ "$old" != "$HERE" ] \
+      && ! /usr/libexec/PlistBuddy -c "Print :ShepitHomebrew" "$HOME/Applications/Shepit.app/Contents/Info.plist" >/dev/null 2>&1; then
+    t "Переношу моделі з $old" "Bringing the models over from $old"
+    mkdir -p "$M"
+    for f in "$old/models"/*; do
+      [ -e "$f" ] || continue  # an empty models folder: the glob stays as it is
+      n="$(basename "$f")"
+      case "$n" in liblocalvqe.dylib|localvqe-*|*.part) continue ;; esac
+      [ -e "$M/$n" ] || cp -cR "$f" "$M/$n" 2>/dev/null || cp -R "$f" "$M/$n"
+    done
+    # install.sh linked ~/.local/bin/call to the clone; Homebrew's call takes over.
+    if [ "$(readlink "$HOME/.local/bin/call" 2>/dev/null)" = "$old/call" ]; then rm -f "$HOME/.local/bin/call"; fi
+    migrated="$old"  # the clone is still the installed app's pipeline until the app below is in place
+  fi
+fi
 
 say "$(t "Python для обробки (uv качає Python 3.12 і numpy один раз, тут, а не на першому дзвінку)" "Python for processing (uv fetches Python 3.12 and numpy once, here rather than on the first call)")"
 uv run --quiet --no-project --python 3.12 --with numpy python -c 'import numpy'
@@ -53,15 +80,27 @@ fetch wespeaker_en_voxceleb_resnet34_LM.onnx \
   https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx \
   ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b
 
-say "$(t "LocalVQE (прибирає луну з динаміків)" "LocalVQE (removes the speaker echo)")"
-[ -f "$M/liblocalvqe.dylib" ] && [ -f "$M/localvqe-v1.4-aec-200K-f32.gguf" ] || "$HERE/localvqe.sh"
+if [ -z "$BREW" ]; then
+  say "$(t "LocalVQE (прибирає луну з динаміків)" "LocalVQE (removes the speaker echo)")"
+  [ -f "$M/liblocalvqe.dylib" ] && [ -f "$M/localvqe-v1.4-aec-200K-f32.gguf" ] || "$HERE/localvqe.sh"
 
-say "$(t "Застосунок" "The app")"
-"$HERE/build.sh"
+  say "$(t "Застосунок" "The app")"
+  "$HERE/build.sh"
 
-say "$(t "Команда call" "The call command")"
-mkdir -p "$HOME/.local/bin"
-ln -sf "$HERE/call" "$HOME/.local/bin/call"
+  say "$(t "Команда call" "The call command")"
+  mkdir -p "$HOME/.local/bin"
+  ln -sf "$HERE/call" "$HOME/.local/bin/call"
+else
+  # The same bundle id and signature as a git install, at the same place: permissions, the login
+  # item and callrec:// carry over. Refused during a recording, like build.sh.
+  say "$(t "Застосунок у ~/Applications" "The app, in ~/Applications")"
+  "$HERE/build.sh" --install "$BREW/Shepit.app"
+  # Only this copy opens callrec:// links, not the build left in Homebrew's folder.
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+    -u "$(cd -P "$BREW/Shepit.app" && pwd)" 2>/dev/null || true
+  [ -z "${migrated:-}" ] || t "Клон $migrated більше не потрібен Shepit: його можна видалити, коли захочеш." \
+    "Shepit no longer needs the clone at $migrated: delete it whenever you like."
+fi
 
 say "$(t "Готово" "Done")"
 # The same places the app looks in (Settings.cliPath) and then passes to process-call.sh. Prints the
@@ -88,8 +127,9 @@ else
 fi
 t "Глосарій (імена й терміни для розпізнавання): скопіюй ~/Calls/glossary.md з іншого Мака, якщо він є." \
   "Glossary (names and terms for recognition): copy ~/Calls/glossary.md from your other Mac, if you have one."
-case ":$PATH:" in
-  *":$HOME/.local/bin:"*) t "Далі: call --test — дозволь мікрофон і системний звук, повтори до test: PASS." \
+# Homebrew's call is on the PATH of the shell that ran shepit-setup.
+case "${BREW:+brew}:$PATH:" in
+  brew:*|*":$HOME/.local/bin:"*) t "Далі: call --test — дозволь мікрофон і системний звук, повтори до test: PASS." \
       "Next: call --test. Allow the microphone and system audio, repeat until test: PASS." ;;
   *) t "Далі: ~/.local/bin/call --test — дозволь мікрофон і системний звук, повтори до test: PASS." \
        "Next: ~/.local/bin/call --test. Allow the microphone and system audio, repeat until test: PASS."

@@ -1,0 +1,53 @@
+# The Homebrew formula: checked with real Homebrew on Apple Silicon when it or what it builds changes,
+# and on a release tag published to best-username/homebrew-tap with the tag's tarball url and sha256.
+# Needs the secret TAP_TOKEN: a fine-grained token with Contents: read and write on homebrew-tap only.
+name: Homebrew
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: ["homebrew/**", "app/**", "build.sh", "install.sh", "process-call.sh", "call", "localvqe.patch",
+            "tests/test_homebrew.sh", ".github/workflows/homebrew.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash   # -eo pipefail: a failed curl must stop the publish, not hash empty input
+jobs:
+  formula:
+    runs-on: macos-15   # arm64
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/test_homebrew.sh
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: formula
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The formula with this release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          url="https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$TAG.tar.gz"
+          sha="$(curl -fsSL "$url" | sha256sum | cut -d' ' -f1)"
+          sed -e "s#^  url \".*\"#  url \"$url\"#" -e "s#^  sha256 \".*\"#  sha256 \"$sha\"#" homebrew/shepit.rb > "$RUNNER_TEMP/shepit.rb"
+          grep -q "$sha" "$RUNNER_TEMP/shepit.rb"
+      - uses: actions/checkout@v4
+        with:
+          repository: best-username/homebrew-tap
+          token: ${{ secrets.TAP_TOKEN }}
+          path: tap
+      - name: Commit to the tap
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p tap/Formula && cp "$RUNNER_TEMP/shepit.rb" tap/Formula/shepit.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/shepit.rb
+          git diff --cached --quiet && { echo "the tap already has $TAG"; exit 0; }
+          git commit -m "shepit ${TAG#v}"
+          git push

@@ -54,7 +54,7 @@
 "Microphone" = "Мікрофон";
 "Model" = "Модель";
 "Models" = "Моделі";
-"Models live in %@/models. A model applies from the next call; to redo an old one, delete its transcript.txt and press «Process again» in History." = "Моделі лежать у %@/models. Модель застосовується до наступного дзвінка; переробити старий — видали його transcript.txt і натисни «Обробити ще раз» в Історії.";
+"Models live in %@. A model applies from the next call; to redo an old one, delete its transcript.txt and press «Process again» in History." = "Моделі лежать у %@. Модель застосовується до наступного дзвінка; переробити старий — видали його transcript.txt і натисни «Обробити ще раз» в Історії.";
 "No recordings yet" = "Записів ще немає";
 "Nobody — transcript only" = "Ніхто — лише транскрипт";
 "Not checked yet" = "Ще не перевіряв";
@@ -142,3 +142,11 @@
 "Downloading the update" = "Завантажую оновлення";
 "Update after the call: a recording is in progress" = "Оновлення — після дзвінка: зараз іде запис";
 "Shepit updated: %@ → %@" = "Shepit оновлено: %@ → %@";
+"Homebrew has installed a new Shepit: restart it from the menu" = "Homebrew встановив нову версію Shepit: перезапусти його з меню";
+"Shepit was removed from Homebrew" = "Shepit видалено з Homebrew";
+"Calls are recorded but no longer processed. Your calls, models and settings stay. To keep Shepit, run brew install best-username/tap/shepit and shepit-setup; to remove it, move it to the Trash." = "Дзвінки записуються, але більше не обробляються. Твої дзвінки, моделі й налаштування лишаються. Щоб залишити Shepit, виконай brew install best-username/tap/shepit і shepit-setup; щоб прибрати — перенеси його в Кошик.";
+"Move to Trash" = "Перенести в Кошик";
+"Keep" = "Залишити";
+"Restart Shepit with the new version…" = "Перезапустити Shepit з новою версією…";
+"Installed with Homebrew: update it with brew upgrade shepit. Shepit then switches to the new version when it starts, or when you press Update. Never updates during a recording." = "Встановлено через Homebrew: оновлюй командою brew upgrade shepit. Shepit перейде на нову версію, коли запуститься, або коли натиснеш «Оновити». Під час запису не оновлює.";
+"Homebrew has installed a new version: Update restarts Shepit with it" = "Homebrew встановив нову версію: «Оновити» перезапустить Shepit з нею";

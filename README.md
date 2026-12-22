@@ -60,7 +60,26 @@ menu → "When a call starts" → "Ask first" (or "Do nothing"). Following the l
 
 ## Install
 
-A Mac with Apple Silicon, macOS 15+, [Homebrew](https://brew.sh).
+A Mac with Apple Silicon, macOS 15+, [Homebrew](https://brew.sh). Two ways, the same app.
+
+**With Homebrew** (builds the app on your Mac from source; no Apple Developer signature is needed):
+
+```
+brew install best-username/tap/shepit
+shepit-setup
+call --test
+```
+
+`brew install` builds Shepit and LocalVQE and installs `whisper.cpp`, `uv` and `jq`. Homebrew cannot
+write into your home folder, so `shepit-setup` finishes the job: it downloads the models once (~900 MB,
+checked by sha256) into `~/Library/Application Support/Shepit/models`, puts the app into
+`~/Applications`, and, coming from a git install, takes its models over instead of downloading them
+again (the permissions carry over too: the same app id and place). Update with `brew upgrade shepit`:
+Shepit switches to the new version when it next starts, or with About → Update, never during a
+recording. `brew uninstall shepit` keeps your calls, the models and the settings; on its next start
+Shepit offers to move itself to the Trash.
+
+**From git**:
 
 ```
 git clone -b stable https://github.com/best-username/shepit.git && cd shepit && ./install.sh
@@ -77,7 +96,7 @@ The app adds itself to the login items (off in the menu) and opens its settings 
 Until you pick, the summary is written by what is installed: [Claude Code](https://claude.com/claude-code),
 else Codex (including the one inside the ChatGPT app), else nobody: the transcript only; see Settings.
 
-Updates: Shepit checks once a day; when there is something new, the menu shows "Shepit update
+Updates of a git install: Shepit checks once a day; when there is something new, the menu shows "Shepit update
 available…" → "Update" (`git pull` + `./install.sh`). By hand: `git pull && ./install.sh`. Not during
 a recording: `build.sh` refuses.
 
@@ -114,7 +133,7 @@ Menu → "Settings…" (⌘,) or `open -g callrec://settings`. Tabs: General (mi
 login item, folder, language), History (every call: open the summary or the transcript, process again
 what failed), Models (Whisper large-v3 turbo by default, or the full large-v3: ~2.5 times slower;
 downloads checked by sha256), Summary, Advanced (auto-stop after silence, hour limit, glossary), About
-Shepit (version and updates: `git pull` + `install.sh` in one button). The main ones:
+Shepit (version and updates in one button: `git pull` + `install.sh`, or with Homebrew `shepit-setup`). The main ones:
 
 - **Folder** for calls (`~/Calls` by default). Old calls stay where they were; `glossary.md` is
   copied into the new folder.
@@ -195,7 +214,8 @@ the transcript labels («Я / Інші» or "Me / Others"); the summary follows 
 
 How it works, how to build and test, where the logs and the traps are: [AGENTS.md](AGENTS.md) (for
 coding agents: Claude Code reads it through `CLAUDE.md`, Codex directly). Changes go through pull requests into `main`: [CONTRIBUTING.md](CONTRIBUTING.md);
-installs track `stable`, and a release moves it: `git push origin main:stable` plus a tag `vX.Y`. The README is in English (`README.md`) and Ukrainian (`README.uk.md`):
+installs track `stable`, and a release moves it: `git push origin main:stable` plus a tag `vX.Y`; the tag
+also publishes `homebrew/shepit.rb` to the tap (`.github/workflows/homebrew.yml`). The README is in English (`README.md`) and Ukrainian (`README.uk.md`):
 change both.
 
 ## Checks
@@ -203,7 +223,8 @@ change both.
 `tests/test_pipeline.sh`, `tests/test_call.sh`, `tests/test_install.sh`, `python3 tests/test_l10n.py`,
 `uv run --no-project --python 3.12 --with numpy python merge.py --selftest`,
 `uv run --no-project --python 3.12 --with numpy python clean.py --selftest`,
-`~/Applications/Shepit.app/Contents/MacOS/Shepit --selftest`.
+`~/Applications/Shepit.app/Contents/MacOS/Shepit --selftest`. The Homebrew formula, with real Homebrew
+(install, upgrade, uninstall, reinstall; ~5 min, by hand): `tests/test_homebrew.sh`.
 
 ## Known limits
 
