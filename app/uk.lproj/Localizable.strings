@@ -148,5 +148,9 @@
 "Move to Trash" = "Перенести в Кошик";
 "Keep" = "Залишити";
 "Restart Shepit with the new version…" = "Перезапустити Shepit з новою версією…";
-"Installed with Homebrew: update it with brew upgrade shepit. Shepit then switches to the new version when it starts, or when you press Update. Never updates during a recording." = "Встановлено через Homebrew: оновлюй командою brew upgrade shepit. Shepit перейде на нову версію, коли запуститься, або коли натиснеш «Оновити». Під час запису не оновлює.";
+"Installed with Homebrew: checks for a new release once a day; update it with brew upgrade shepit in Terminal. Shepit then switches to the new version when it starts, or when you press Update. Never updates during a recording." = "Встановлено через Homebrew: раз на день перевіряє, чи вийшла нова версія; оновлюй командою brew upgrade shepit у Терміналі. Shepit перейде на нову версію, коли запуститься, або коли натиснеш «Оновити». Під час запису не оновлює.";
+"Shepit %@ is out: run brew upgrade shepit in Terminal" = "Вийшов Shepit %@: виконай brew upgrade shepit у Терміналі";
+"Shepit %@ is out…" = "Вийшов Shepit %@…";
+"Copy command" = "Скопіювати команду";
+"no version in the Homebrew formula" = "у формулі Homebrew немає версії";
 "Homebrew has installed a new version: Update restarts Shepit with it" = "Homebrew встановив нову версію: «Оновити» перезапустить Shepit з нею";

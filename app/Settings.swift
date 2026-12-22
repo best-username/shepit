@@ -281,9 +281,10 @@ final class History: ObservableObject {
 
 /// Installed from a git clone, an update is `git pull` + `install.sh`. Installed with Homebrew,
 /// `brew upgrade shepit` builds the new version beside this copy; an update is `shepit-setup`,
-/// which puts that build in place of this one (and downloads what the new version needs).
+/// which puts that build in place of this one (and downloads what the new version needs). Until
+/// `brew upgrade` has run, the daily check finds a new version in the tap's formula (`released`).
 final class Updater: ObservableObject {
-    enum State: Equatable { case unknown, checking, upToDate, available(Int), updating, failed(String) }
+    enum State: Equatable { case unknown, checking, upToDate, available(Int), released(String), updating, failed(String) }
     @Published var state = State.unknown
     /// The install.sh step running now, from its log; nil before the first one (git pull).
     @Published var step: Step?
@@ -295,6 +296,16 @@ final class Updater: ObservableObject {
     static let installLog = Paths.home.appendingPathComponent("Library/Logs/Shepit-install.log")
     /// Called once per new version on origin (not on every daily check) with the number of new commits.
     var onNewVersion: ((Int) -> Void)?
+    /// Homebrew: called once per release newer than this app, with its version.
+    var onRelease: ((String) -> Void)?
+    /// What `brew upgrade` installs. Not the GitHub API: its 60 requests an hour are per IP, and a
+    /// VPN's shared address runs out of them.
+    static let formula = URL(string: "https://raw.githubusercontent.com/best-username/homebrew-tap/main/Formula/shepit.rb")!
+    static let brewUpgrade = "brew upgrade shepit"
+    /// The menu, the footer and About show an update: one to install, or one to get with brew.
+    var hasNew: Bool {
+        switch state { case .available, .released: true; default: false }
+    }
 
     func check() {
         guard state != .updating else { return }  // the daily check would end the folder lock and the progress
@@ -310,6 +321,7 @@ final class Updater: ObservableObject {
             } else if !newer {
                 UserDefaults.standard.removeObject(forKey: "notifiedUpdate")
             }
+            if !newer { checkRelease() }
             return
         }
         state = .checking
@@ -329,6 +341,43 @@ final class Updater: ObservableObject {
                 self.onNewVersion?(behind)
             }
         }
+    }
+
+    /// Homebrew does not upgrade by itself, and the app does not run brew (it would upgrade the
+    /// dependencies too, and build for minutes): a newer version in the tap is only shown, with the command.
+    private func checkRelease() {
+        state = .checking
+        let own = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        URLSession.shared.dataTask(with: Self.formula) { data, response, error in
+            let ok = (response as? HTTPURLResponse)?.statusCode == 200
+            let version = ok ? data.flatMap { Self.formulaVersion(String(decoding: $0, as: UTF8.self)) } : nil
+            DispatchQueue.main.async {
+                guard self.state == .checking else { return }  // an update started meanwhile
+                guard let version else {
+                    let why = error?.localizedDescription ?? String(localized: "no version in the Homebrew formula")
+                    self.state = .failed(String(localized: "could not check: \(why)"))
+                    return
+                }
+                guard Self.isNewer(version, than: own) else { self.state = .upToDate; return }
+                self.state = .released(version)
+                if UserDefaults.standard.string(forKey: "notifiedRelease") != version {
+                    UserDefaults.standard.set(version, forKey: "notifiedRelease")
+                    self.onRelease?(version)
+                }
+            }
+        }.resume()
+    }
+
+    /// The version in the formula's url line: `url ".../refs/tags/v0.6.tar.gz"` → "0.6".
+    static func formulaVersion(_ formula: String) -> String? {
+        guard let line = formula.split(separator: "\n").first(where: { $0.hasPrefix("  url ") }),
+              let tag = line.range(of: "/refs/tags/v"), let end = line.range(of: ".tar.gz") else { return nil }
+        return String(line[tag.upperBound..<end.lowerBound])
+    }
+
+    /// "0.10" is newer than "0.9", "0.6.1" than "0.6".
+    static func isNewer(_ version: String, than own: String) -> Bool {
+        !own.isEmpty && version.compare(own, options: .numeric) == .orderedDescending
     }
 
     /// Commits the app lacks: counted from its build commit, since the clone may be ahead of the
@@ -482,7 +531,7 @@ struct SettingsView: View {
                 Circle().fill(.green).frame(width: 7, height: 7)
                 Button(WhisperModel.selected().name) { tab = "models" }.buttonStyle(.plain)
                 Spacer()
-                if case .available = updater.state {
+                if updater.hasNew {
                     Button("Update available") { tab = "about" }.buttonStyle(.link).foregroundStyle(.pink)
                     Text("·")
                 }
@@ -744,6 +793,11 @@ private struct AboutTab: View {
                     Spacer()
                     if case .available = updater.state {
                         Button("Update") { updater.update() }.disabled(updater.recording)
+                    } else if case .released = updater.state {
+                        Button("Copy command") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(Updater.brewUpgrade, forType: .string)
+                        }
                     } else {
                         Button("Check") { updater.check() }
                             .disabled(updater.state == .checking || updater.state == .updating)
@@ -763,7 +817,7 @@ private struct AboutTab: View {
                     Text("Update after the call: a recording is in progress").font(.caption).foregroundStyle(.secondary)
                 }
                 if Paths.homebrew != nil {
-                    note("Installed with Homebrew: update it with brew upgrade shepit. Shepit then switches to the new version when it starts, or when you press Update. Never updates during a recording.")
+                    note("Installed with Homebrew: checks for a new release once a day; update it with brew upgrade shepit in Terminal. Shepit then switches to the new version when it starts, or when you press Update. Never updates during a recording.")
                 } else {
                     note("Installed from git: an update is git pull and ./install.sh (installs what is new and rebuilds). Checks by itself once a day. Never updates during a recording.")
                 }
@@ -779,6 +833,7 @@ private struct AboutTab: View {
         case .upToDate: String(localized: "Latest version")
         case .available(0): String(localized: "Homebrew has installed a new version: Update restarts Shepit with it")
         case .available(let n): String(localized: "Update available (\(n) new commits)")
+        case .released(let v): String(localized: "Shepit \(v) is out: run brew upgrade shepit in Terminal")
         case .updating: String(localized: "Updating… the app will restart")
         case .failed(let why): why
         }

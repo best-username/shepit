@@ -74,7 +74,8 @@ call --test
 write into your home folder, so `shepit-setup` finishes the job: it downloads the models once (~900 MB,
 checked by sha256) into `~/Library/Application Support/Shepit/models`, puts the app into
 `~/Applications`, and, coming from a git install, takes its models over instead of downloading them
-again (the permissions carry over too: the same app id and place). Update with `brew upgrade shepit`:
+again (the permissions carry over too: the same app id and place). Shepit checks once a day for a new
+version and tells you; update with `brew upgrade shepit`:
 Shepit switches to the new version when it next starts, or with About → Update, never during a
 recording. `brew uninstall shepit` keeps your calls, the models and the settings; on its next start
 Shepit offers to move itself to the Trash.

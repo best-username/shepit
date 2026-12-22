@@ -135,6 +135,10 @@ func runSelftest() {
     let failed = Updater.failure("== 6/8 The app\ninstall.sh failed:\nx.swift:3: error: nope\nlinker command failed\n")
     precondition(failed.hasPrefix("x.swift:3: error: nope\nlinker command failed\n") && failed.contains("Shepit-install.log"))
     // An update is notified once per version on origin, not on every daily check.
+    precondition(Updater.isNewer("0.7", than: "0.6") && Updater.isNewer("0.10", than: "0.9") && Updater.isNewer("0.6.1", than: "0.6"))
+    precondition(!Updater.isNewer("0.6", than: "0.6") && !Updater.isNewer("0.5", than: "0.6") && !Updater.isNewer("0.7", than: ""))
+    precondition(Updater.formulaVersion("class Shepit < Formula\n  desc \"x\"\n  url \"https://github.com/best-username/shepit/archive/refs/tags/v0.6.1.tar.gz\"\n    url \"https://x/refs/tags/v9.tar.gz\"\n") == "0.6.1")
+    precondition(Updater.formulaVersion("404: Not Found") == nil)
     precondition(Updater.isNew(behind: 2, upstream: "abc", notified: nil))
     precondition(!Updater.isNew(behind: 2, upstream: "abc", notified: "abc"))
     precondition(Updater.isNew(behind: 3, upstream: "def", notified: "abc"))
@@ -274,6 +278,7 @@ func runSelftest() {
         precondition(String(localized: "Start recording", bundle: uk) == "Почати запис")
         precondition(String(localized: "Update available (\(3) new commits)", bundle: uk) == "Є оновлення (нових комітів: 3)")
         precondition(String(localized: "Found: \("x")", bundle: uk) == "Знайдено: x")
+        precondition(String(localized: "Shepit \("0.7") is out…", bundle: uk) == "Вийшов Shepit 0.7…")
     } else {
         precondition(Bundle.main.bundleURL.pathExtension != "app", "the app has no uk.lproj")
     }
