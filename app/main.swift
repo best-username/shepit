@@ -108,6 +108,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.notify(n == 0 ? String(localized: "Homebrew has installed a new Shepit: restart it from the menu")
                                 : String(localized: "Shepit update available (\(n) new commits): see the menu"))
         }
+        updater.onRelease = { [weak self] v in
+            self?.notify(String(localized: "Shepit \(v) is out: run brew upgrade best-username/tap/shepit in Terminal"))
+        }
         if Paths.homebrew != nil { startFromHomebrew() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
             self?.updater.check()
@@ -485,6 +488,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if case .available(let n) = updater.state {
             updateItem.title = n == 0 ? String(localized: "Restart Shepit with the new version…")
                                       : String(localized: "Shepit update available (\(n) new commits)…")
+            updateItem.isHidden = false
+        } else if case .released(let v) = updater.state {
+            updateItem.title = String(localized: "Shepit \(v) is out…")
             updateItem.isHidden = false
         } else {
             updateItem.isHidden = true
