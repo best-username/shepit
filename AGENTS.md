@@ -137,8 +137,9 @@ models over from a git install (APFS clones) and removes its `~/.local/bin/call`
   `Cellar` check), since `brew cleanup` deletes the old keg under a running pipeline.
 - Until `brew upgrade` runs, the daily check reads the version from the tap's formula on
   raw.githubusercontent.com (`Updater.checkRelease`; not the GitHub API, whose 60 requests an hour per
-  IP a shared VPN address uses up) and shows `brew upgrade shepit` with Copy. The app never runs brew:
-  it would upgrade the dependencies too.
+  IP a shared VPN address uses up) and shows `brew upgrade best-username/tap/shepit` with Copy (the full name:
+  for `shepit` alone brew refreshes the tap only once a day). A failed check keeps the release found before.
+  The app never runs brew: it would upgrade the dependencies too.
 - `brew uninstall` has no hook: the app finds its pipeline gone at launch and offers the Trash.
   Calls, models, settings and the Keychain item are never touched.
 - Test the formula with real Homebrew: `tests/test_homebrew.sh` (a local tap from the working tree;

@@ -66,8 +66,8 @@ class Shepit < Formula
       Then allow the microphone and system audio:
         call --test
 
-      Upgrade with `brew upgrade shepit`: Shepit switches to the new version when it next starts
-      (never during a recording). Uninstalling keeps your calls (~/Calls), the models
+      Upgrade with `brew upgrade best-username/tap/shepit`: Shepit switches to the new version
+      when it next starts (never during a recording). Uninstalling keeps your calls (~/Calls), the models
       (~/Library/Application Support/Shepit) and the settings; to remove the app as well,
       quit Shepit and move ~/Applications/Shepit.app to the Trash.
     EOS

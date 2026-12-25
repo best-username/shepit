@@ -109,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                 : String(localized: "Shepit update available (\(n) new commits): see the menu"))
         }
         updater.onRelease = { [weak self] v in
-            self?.notify(String(localized: "Shepit \(v) is out: run brew upgrade shepit in Terminal"))
+            self?.notify(String(localized: "Shepit \(v) is out: run brew upgrade best-username/tap/shepit in Terminal"))
         }
         if Paths.homebrew != nil { startFromHomebrew() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
