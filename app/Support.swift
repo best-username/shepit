@@ -251,16 +251,25 @@ func setBrowser(_ bundle: String, on: Bool, in defaults: UserDefaults = .standar
     defaults.set(off.sorted(), forKey: "browsersOff")
 }
 
+/// A tab check of one browser process: when it was last asked, when the last check that got an answer
+/// was asked (`at`), and the call tab in that answer.
+typealias TabCheck = (asked: Date, at: Date, site: String?)
+
+/// No answer (a busy browser) keeps the one before with its age: one missed check in the middle of a
+/// call must not look like its end, or a recording stopped by hand would start again.
+func tabCheck(after known: TabCheck?, asked: Date, urls: [String]?) -> TabCheck {
+    urls == nil ? (asked, known?.at ?? asked, known?.site) : (asked, asked, callHost(urls))
+}
+
 /// The call site of a browser on the mic from its last tab check: "" when unticked (at once, whatever
 /// a check found before), when not checked in the last 15 s (renewed every 5 s, plus a slow check: a
 /// morning Meet must not make afternoon dictation a call) or with no call tab.
-func cachedSite(_ bundle: String, off: [String], last: (at: Date, site: String?)?, now: Date) -> String {
+func cachedSite(_ bundle: String, off: [String], last: TabCheck?, now: Date) -> String {
     guard !off.contains(bundle), let last, now.timeIntervalSince(last.at) < 15 else { return "" }
     return last.site ?? ""
 }
 
-/// The host of the first call tab, nil for none. No answer (a busy browser timed out) is no call
-/// either: an old call tab must not start a recording; a recording goes on by the mic, not the tabs.
+/// The host of the first call tab, nil for none.
 func callHost(_ urls: [String]?) -> String? {
     urls?.first(where: isCallURL).flatMap { URLComponents(string: $0)?.host }
 }
@@ -364,7 +373,8 @@ func tabURLsSpecifier(_ browser: Browser) -> NSAppleEventDescriptor {
 /// Each instance gets its own Apple Event, addressed by process id: a script that names the app
 /// reaches one instance only (JXA's Application(pid) too), and a second Chrome (Playwright's, with
 /// no windows) hid the call tab in the first one. Waits up to 2 s per instance: off the main thread.
-/// Ask automationPermission first: without a grant this event shows macOS's dialog.
+/// Ask automationPermission first; should the grant be gone by now, the event fails instead of
+/// showing macOS's dialog (kAEDoNotPromptForUserConsent).
 func browserTabURLs(_ browser: Browser, micProcess: pid_t?) -> (urls: [String]?, error: Int) {
     let urls = tabURLsSpecifier(browser)
     let instances = NSRunningApplication.runningApplications(withBundleIdentifier: browser.bundle).map(\.processIdentifier)
@@ -374,7 +384,8 @@ func browserTabURLs(_ browser: Browser, micProcess: pid_t?) -> (urls: [String]?,
                                            returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
         event.setParam(urls, forKeyword: keyDirectObject)
         do {
-            let reply = try event.sendEvent(options: [.waitForReply], timeout: 2)
+            let noDialog = NSAppleEventDescriptor.SendOptions(rawValue: UInt(kAEDoNotPromptForUserConsent))
+            let reply = try event.sendEvent(options: [.waitForReply, noDialog], timeout: 2)
             let failed = Int(reply.paramDescriptor(forKeyword: keyErrorNumber)?.int32Value ?? 0)
             return failed != 0 ? (nil, failed) : (reply.paramDescriptor(forKeyword: keyDirectObject).map(eventStrings) ?? [], 0)
         } catch {

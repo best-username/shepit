@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var callAppGuessed = false
     /// The last answer to "is a call open in this browser?" per process on the mic (two Chromes are
     /// two helpers with one bundle id), renewed every 5 s off the main thread: an Apple Event waits up to 2 s.
-    private var tabChecks: [pid_t: (at: Date, site: String?)] = [:]
+    private var tabChecks: [pid_t: TabCheck] = [:]
     private var checkingTabs: Set<pid_t> = []
     private let tabQueue = DispatchQueue(label: "local.callrecorder.tabs")
     /// Browsers already told about the missing permission since launch.
@@ -342,7 +342,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     // the timer, and with it the status line and auto-stop of a recording started meanwhile.
                     asking = true
                     let app = callApp
-                    DispatchQueue.main.async { [weak self] in self?.askToRecord(app: app, site: site) }
+                    // Not DispatchQueue.main.async: a modal inside a main-queue block holds the queue, the
+                    // tab answers wait for it, the call "ends" and is asked about again.
+                    RunLoop.main.perform { [weak self] in self?.askToRecord(app: app, site: site) }
                 default: break
                 }
             }
@@ -448,7 +450,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let browser = browser(onMic: holder.bundle) else { return nil }
         let off = browsersOff()
         let last = tabChecks[holder.pid]
-        if !off.contains(browser.bundle), last.map({ Date().timeIntervalSince($0.at) >= 5 }) ?? true,
+        if !off.contains(browser.bundle), last.map({ Date().timeIntervalSince($0.asked) >= 5 }) ?? true,
            !checkingTabs.contains(holder.pid) {
             checkingTabs.insert(holder.pid)
             let asked = Date()  // the answer's age counts from here: the call may end while it is on its way
@@ -467,15 +469,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func tabsChecked(_ holder: MicHolder, _ browser: Browser, _ asked: Date, _ hint: Bool, _ tabs: (urls: [String]?, error: Int), _ why: String) {
         checkingTabs.remove(holder.pid)
-        tabChecks = tabChecks.filter { Date().timeIntervalSince($0.value.at) < 60 }  // processes long gone
+        tabChecks = tabChecks.filter { Date().timeIntervalSince($0.value.asked) < 60 }  // processes long gone
         let known = tabChecks[holder.pid]
-        let site = callHost(tabs.urls)
+        let check = tabCheck(after: known, asked: asked, urls: tabs.urls)
+        let site = check.site
         if known == nil || site != known?.site || tabs.urls == nil {
             NSLog("Shepit: \(browser.name) (pid \(holder.pid)) on the mic: " + (site.map { "call tab \($0)" } ?? "no call tab")
                   + why + (tabs.urls == nil ? ", no answer (error \(tabs.error))" : ""))
         }
-        tabChecks[holder.pid] = (asked, site)
-        if hint, !hinted.contains(browser.bundle) {
+        tabChecks[holder.pid] = check
+        // the settings again: turned off while the check was on its way
+        if hint, recordMode != "off", !browsersOff().contains(browser.bundle), !hinted.contains(browser.bundle) {
             hinted.insert(browser.bundle)
             notify(String(localized: "\(browser.name) is on the mic. To auto-record calls in it, allow it in Shepit → Settings → General"))
         }

@@ -271,13 +271,29 @@ func runSelftest() {
     precondition(browsersOff(offDefaults).isEmpty)
     offDefaults.removePersistentDomain(forName: offSuite)
     let checked = Date()
-    precondition(cachedSite(edge, off: [], last: (checked.addingTimeInterval(-6), "meet.google.com"), now: checked) == "meet.google.com")
-    precondition(cachedSite(edge, off: [edge], last: (checked, "meet.google.com"), now: checked) == "")
-    precondition(cachedSite(edge, off: [], last: (checked.addingTimeInterval(-20), "meet.google.com"), now: checked) == "")
-    precondition(cachedSite(edge, off: [], last: (checked, nil), now: checked) == "")
+    precondition(cachedSite(edge, off: [], last: (checked, checked.addingTimeInterval(-6), "meet.google.com"), now: checked) == "meet.google.com")
+    precondition(cachedSite(edge, off: [edge], last: (checked, checked, "meet.google.com"), now: checked) == "")
+    precondition(cachedSite(edge, off: [], last: (checked, checked.addingTimeInterval(-20), "meet.google.com"), now: checked) == "")
+    precondition(cachedSite(edge, off: [], last: (checked, checked, nil), now: checked) == "")
     precondition(cachedSite(edge, off: [], last: nil, now: checked) == "")
-    // No answer is no call: an old call tab must not start a recording.
-    precondition(callHost(nil) == nil)
+    // No answer keeps the one before and its age (15 s at most), and is no call when there was none.
+    precondition(tabCheck(after: nil, asked: checked, urls: nil).site == nil)
+    let kept = tabCheck(after: (checked, checked, "meet.google.com"), asked: checked.addingTimeInterval(5), urls: nil)
+    precondition(kept.site == "meet.google.com" && kept.at == checked && kept.asked == checked.addingTimeInterval(5))
+    precondition(cachedSite(edge, off: [], last: kept, now: checked.addingTimeInterval(16)) == "")
+    // A Meet recording stopped by hand, then one check without an answer: the call goes on, no second start.
+    var meetWatch = CallWatch(), lastCheck: TabCheck?, starts = 0
+    for second in 0..<40 {
+        let now = checked.addingTimeInterval(Double(second))
+        if second % 5 == 0 { lastCheck = tabCheck(after: lastCheck, asked: now, urls: second == 10 ? nil : [meet]) }
+        let inCall = cachedSite(edge, off: [], last: lastCheck, now: now) != ""
+        if meetWatch.feed(callAppOnMic: inCall, callLoud: false, recording: false) == .start {
+            starts += 1
+            meetWatch.started()
+            meetWatch.stopped()
+        }
+    }
+    precondition(starts == 1, "\(starts) starts")
     precondition(callHost(["https://chatgpt.com/c/1"]) == nil)
     precondition(callHost(["https://chatgpt.com/c/1", meet]) == "meet.google.com")
     // Two Chromes on the mic: two helpers, one bundle id; each counts by its own tabs (looked up by pid).
