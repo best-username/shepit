@@ -14,9 +14,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var quiet = QuietCall()
     private var watch = CallWatch()
     private var callApp = ""
-    /// The last answer to "is a call open in this browser?", reused for 5 s: the check is an AppleScript.
-    private var tabCheck: (bundle: String, at: Date, site: String?) = ("", .distantPast, nil)
-    private var askedForAutomation = false
+    private var callAppGuessed = false
+    /// The last answer to "is a call open in this browser?" per process on the mic (two Chromes are
+    /// two helpers with one bundle id), renewed every 5 s off the main thread: an Apple Event waits up to 2 s.
+    private var tabChecks: [pid_t: TabCheck] = [:]
+    private var checkingTabs: Set<pid_t> = []
+    private let tabQueue = DispatchQueue(label: "local.callrecorder.tabs")
+    /// Browsers already told about the missing permission since launch.
+    private var hinted: Set<String> = []
     private let loginItem = NSMenuItem(title: String(localized: "Open at login"), action: #selector(AppDelegate.toggleLogin), keyEquivalent: "")
     /// "When a call starts" and its three modes (Settings.recordMode), each item's representedObject.
     private let modeItem = NSMenuItem(title: String(localized: "When a call starts"), action: nil, keyEquivalent: "")
@@ -243,6 +248,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         self.recorder = recorder
+        callApp = ""  // found by the next tick; an auto start sets the app it saw
+        callAppGuessed = false
         testing = test
         silenceChecked = false
         quiet = QuietCall()
@@ -337,15 +344,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func tick() {
-        let onMic = callAppUsingMic()
-        if let onMic { callApp = onMic }
+        // Every call app on the mic that is in a call: a browser only with a call tab (not ChatGPT voice,
+        // dictation, or a browser Shepit may not ask); one without a call does not hide another's call.
+        let holders = callAppsUsingMic()
+        let calls = appsInCall(holders, site: callSite)
         guard let recorder else {
-            let site = onMic.flatMap(callSite)
-            if watch.feed(callAppOnMic: onMic != nil && site != "", callLoud: false, recording: false) == .start, !asking {
+            callApp = calls.first?.bundle ?? ""
+            let site = calls.first?.site
+            if watch.feed(callAppOnMic: !calls.isEmpty, callLoud: false, recording: false) == .start, !asking {
                 switch recordMode {
                 case "auto":
+                    let app = callApp
                     start(name: nil, request: "", test: false, auto: true)
                     if let recorder = self.recorder {
+                        callApp = app
                         appendLog(recorder.folder, "auto-start: \(callApp) тримає мікрофон" + (site.map { ", вкладка \($0)" } ?? ""))
                         notify(String(localized: "Recording started: a call in \(appName(callApp)). Stop it from the menu"))
                     }
@@ -354,7 +366,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     // the timer, and with it the status line and auto-stop of a recording started meanwhile.
                     asking = true
                     let app = callApp
-                    DispatchQueue.main.async { [weak self] in self?.askToRecord(app: app, site: site) }
+                    // Not DispatchQueue.main.async: a modal inside a main-queue block holds the queue, the
+                    // tab answers wait for it, the call "ends" and is asked about again.
+                    RunLoop.main.perform { [weak self] in self?.askToRecord(app: app, site: site) }
                 default: break
                 }
             }
@@ -389,8 +403,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             stop()
             return
         }
+        // only the app of this recording keeps it going (started by hand: the first call seen in it);
+        // on the mic is enough here: the stop also waits for 30 s of silence on the call channel
+        let owner = callApp
+        (callApp, callAppGuessed) = recordingApp((callApp, callAppGuessed), calls: calls, holders: holders)
+        if !owner.isEmpty, callApp != owner { appendLog(recorder.folder, "auto-stop: тепер стежу за \(callApp) замість \(owner)") }
         let wasReleased = watch.micReleased
-        if !testing, watch.feed(callAppOnMic: onMic != nil, callLoud: dbfs(callPeak) > -40, recording: true) == .stop {
+        if !testing, watch.feed(callAppOnMic: holders.contains { $0.bundle == callApp }, callLoud: dbfs(callPeak) > -40,
+                                recording: true) == .stop {
             appendLog(recorder.folder, "auto-stop: \(CallWatch.stopAfter) с тиші після того, як \(callApp) відпустив мікрофон")
             notify(String(localized: "The call has ended. Recording stopped"))
             stop()
@@ -427,7 +447,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let asked = Date()
         let giveUp = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            if self?.recorder != nil || !callAppsUsingMic().contains(app) || Date().timeIntervalSince(asked) > 120 {
+            if self?.recorder != nil || !callAppsUsingMic().contains(where: { $0.bundle == app }) || Date().timeIntervalSince(asked) > 120 {
                 NSApp.abortModal()
             }
         }
@@ -437,32 +457,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if recorder != nil { return }
         guard answer == .alertFirstButtonReturn else {
             // closed because this app let the mic go: another call app still on it gets its own question
-            guard callAppsUsingMic().contains(app) else { return }
+            guard callAppsUsingMic().contains(where: { $0.bundle == app }) else { return }
             watch.stopped()  // holding the mic: wait for the call app to let it go before asking again
             return
         }
         start(name: nil, request: "", test: false, auto: true)
         guard let recorder else { return }
+        callApp = app  // the timer may have seen another app while the question was open
         appendLog(recorder.folder, "auto-start: \(app) тримає мікрофон" + (site.map { ", вкладка \($0)" } ?? "") + "; запис підтверджено")
     }
 
     /// For a browser on the mic: the host of an open call tab, or "" when there is none (ChatGPT voice
-    /// and the like) or the browser cannot be asked. nil for a call app that is not a browser.
-    private func callSite(_ bundleID: String) -> String? {
-        guard let browser = browsers.first(where: { bundleID.hasPrefix($0.key) })?.value else { return nil }
-        if tabCheck.bundle == bundleID, Date().timeIntervalSince(tabCheck.at) < 5 { return tabCheck.site ?? "" }
-        var site: String?
-        // "tell application" would launch a browser that is not running (WebKit.GPU is not only Safari's)
-        if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == browser.bundle }) {
-            let tabs = browserTabURLs(browser.name)
-            site = tabs.urls?.first(where: isCallURL).flatMap { URLComponents(string: $0)?.host }
-            if tabs.error == -1743, !askedForAutomation {
-                askedForAutomation = true
-                notify(String(localized: "Auto-record from \(browser.name) is off: allow Shepit to control \(browser.name) in System Settings → Privacy & Security → Automation"))
+    /// and the like), the browser is off in the settings or not allowed, or not known yet. nil for a
+    /// call app that is not a browser. Answers from the last check; a new one runs in the background.
+    private func callSite(_ holder: MicHolder) -> String? {
+        guard let browser = browser(onMic: holder.bundle) else { return nil }
+        let off = browsersOff()
+        let last = tabChecks[holder.pid]
+        if !off.contains(browser.bundle), last.map({ Date().timeIntervalSince($0.asked) >= 5 }) ?? true,
+           !checkingTabs.contains(holder.pid) {
+            checkingTabs.insert(holder.pid)
+            let asked = Date()  // the answer's age counts from here: the call may end while it is on its way
+            tabQueue.async { [weak self] in
+                let permission = automationPermission(browser.bundle)
+                let off = browsersOff()  // again: unticked while this check waited, no hint either
+                let check = browserCheck(browser.bundle, off: off, permission: permission)
+                let tabs = check.ask ? browserTabURLs(browser, micProcess: holder.pid) : (urls: [String]?.some([]), error: 0)
+                let why = check.ask ? "" : off.contains(browser.bundle) ? ", off in the settings"
+                    : permission == -600 ? ", not running (another app uses its engine)" : ", not allowed (\(permission))"
+                DispatchQueue.main.async { self?.tabsChecked(holder, browser, asked, check.hint, tabs, why) }
             }
         }
-        tabCheck = (bundleID, Date(), site)
-        return site ?? ""
+        return cachedSite(browser.bundle, off: off, last: last, now: Date())
+    }
+
+    private func tabsChecked(_ holder: MicHolder, _ browser: Browser, _ asked: Date, _ hint: Bool, _ tabs: (urls: [String]?, error: Int), _ why: String) {
+        checkingTabs.remove(holder.pid)
+        tabChecks = tabChecks.filter { Date().timeIntervalSince($0.value.asked) < 60 }  // processes long gone
+        let known = tabChecks[holder.pid]
+        let check = tabCheck(after: known, asked: asked, urls: tabs.urls)
+        let site = check.site
+        if known == nil || site != known?.site || tabs.urls == nil {
+            NSLog("Shepit: \(browser.name) (pid \(holder.pid)) on the mic: " + (site.map { "call tab \($0)" } ?? "no call tab")
+                  + why + (tabs.urls == nil ? ", no answer (error \(tabs.error))" : ""))
+        }
+        tabChecks[holder.pid] = check
+        // the settings again: turned off while the check was on its way
+        if hint, recordMode != "off", !browsersOff().contains(browser.bundle), !hinted.contains(browser.bundle) {
+            hinted.insert(browser.bundle)
+            notify(String(localized: "\(browser.name) is on the mic. To auto-record calls in it, allow it in Shepit → Settings → General"))
+        }
     }
 
     /// "Google Chrome" for com.google.Chrome.helper: the app that owns the helper process.

@@ -272,6 +272,42 @@ func loadCalls(in dir: URL) -> [CallEntry] {
     .sorted { $0.folder.lastPathComponent > $1.folder.lastPathComponent }
 }
 
+/// The browsers auto-record reads tabs in (all but those in UserDefaults browsersOff) and whether
+/// macOS lets Shepit read them, for the settings window.
+final class BrowserAccess: ObservableObject {
+    static let shared = BrowserAccess()
+    /// automationPermission per installed browser: 0, -1743, -1744, -600 (not running).
+    @Published var permission: [String: Int] = [:]
+    private let queue = DispatchQueue(label: "local.callrecorder.browser-access")
+
+    var installed: [Browser] { browsers.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundle) != nil } }
+
+    func isOn(_ bundle: String) -> Bool { !browsersOff().contains(bundle) }
+
+    /// Ticked again, a browser not asked yet gets macOS's question.
+    func set(_ bundle: String, on: Bool) {
+        setBrowser(bundle, on: on)
+        objectWillChange.send()
+        if on, permission[bundle] == -1744 { allow(bundle) }
+    }
+
+    func refresh() {
+        let bundles = installed.map(\.bundle)
+        queue.async {
+            let states = Dictionary(uniqueKeysWithValues: bundles.map { ($0, automationPermission($0)) })
+            DispatchQueue.main.async { self.permission = states }
+        }
+    }
+
+    /// macOS's "Shepit wants to control …" dialog, waited for off the main thread.
+    func allow(_ bundle: String) {
+        queue.async {
+            _ = automationPermission(bundle, askUser: true)
+            self.refresh()
+        }
+    }
+}
+
 final class History: ObservableObject {
     @Published var calls: [CallEntry] = []
     func reload() { calls = loadCalls(in: Paths.calls) }
@@ -515,6 +551,7 @@ private struct GeneralTab: View {
     @AppStorage("language") private var language = Settings.defaultLanguage
     @AppStorage("micDevice") private var micDevice = ""
     @AppStorage("diarize") private var diarize = false
+    @ObservedObject private var access = BrowserAccess.shared
 
     var body: some View {
         Form {
@@ -535,6 +572,18 @@ private struct GeneralTab: View {
                 note("A call starts when Meet, Zoom, Telegram and the like hold the mic for 5 s. Ask first: nothing is recorded until you answer \"Record this call?\". Stops after 30 s of silence once the call has released the mic.")
                 Toggle("Open at login", isOn: $loginItem)
                     .onChange(of: loginItem) { Settings.setLoginItem(loginItem) }
+            }
+            Section("Browsers you call from") {
+                ForEach(access.installed, id: \.bundle) { browser in
+                    HStack {
+                        Toggle(isOn: Binding(get: { access.isOn(browser.bundle) }, set: { access.set(browser.bundle, on: $0) })) {
+                            Text(verbatim: browser.name)
+                        }
+                        Spacer()
+                        browserState(browser.bundle)
+                    }
+                }
+                note("Auto-record reads the tab addresses only in the browsers ticked here: a call is a Meet, Teams or Zoom tab, not ChatGPT voice or dictation. macOS asks once whether Shepit may do it (Privacy & Security → Automation).")
             }
             Section("Calls") {
                 LabeledContent("Folder") {
@@ -560,7 +609,28 @@ private struct GeneralTab: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { loginItem = SMAppService.mainApp.status == .enabled }
+        .onAppear {
+            loginItem = SMAppService.mainApp.status == .enabled
+            access.refresh()
+        }
+        // back from System Settings, or a browser opened meanwhile
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in access.refresh() }
+    }
+
+    @ViewBuilder private func browserState(_ bundle: String) -> some View {
+        switch access.permission[bundle] {
+        case 0: Text("allowed").foregroundStyle(.green)
+        case -1743:
+            Text("not allowed").foregroundStyle(.red)
+            Button("Open System Settings") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!)
+            }
+        case -1744:
+            Text("not asked yet").foregroundStyle(.secondary)
+            Button("Allow…") { access.allow(bundle) }
+        case -600: Text("open it to see").foregroundStyle(.secondary)
+        default: Text("checking…").foregroundStyle(.secondary)
+        }
     }
 
     /// New calls go to the new folder; the old ones stay put, the glossary comes along.
