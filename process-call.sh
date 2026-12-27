@@ -131,23 +131,24 @@ place() {
       if (!m) return x
       d = x - o[c]; if (d < 0) d = 0; if (d > e[c] - s[c]) d = e[c] - s[c]; return s[c] + d
     }
-    # LC_ALL=C: awk sees bytes, so Cyrillic capitals are listed, not a range
-    function capital(x) { return x ~ /^([A-Z]|А|Б|В|Г|Ґ|Д|Е|Є|Ж|З|И|І|Ї|Й|К|Л|М|Н|О|П|Р|С|Т|У|Ф|Х|Ц|Ч|Ш|Щ|Ю|Я)/ }
+    # LC_ALL=C: awk sees bytes, so capitals past A-Z are listed, not a range
+    function capital(x) { return x ~ /^([A-Z]|А|Б|В|Г|Ґ|Д|Е|Ё|Є|Ж|З|И|І|Ї|Й|К|Л|М|Н|О|П|Р|С|Т|У|Ф|Х|Ц|Ч|Ш|Щ|Ы|Э|Ю|Я|Ą|Ć|Ę|Ł|Ń|Ó|Ś|Ź|Ż|Ä|Ö|Ü|À|Â|Æ|Ç|È|É|Ê|Ë|Î|Ï|Ô|Œ|Ù|Û|Á|Í|Ñ|Ú|Ã|Õ|Ì|Ò|¿|¡)/ }
     function all(from, to, spk,  x) { for (x = from; x <= to; x++) if (k[turn[x]] != spk) return 0; return 1 }
     function flush() { if (text != "") print stamp(from), (who == "me" ? me : n <= 1 ? one : pre spk), stamp(last), text; text = "" }
     BEGIN { while ((getline line < tf) > 0) { split(line, f, "\t"); m++; s[m] = f[1]; e[m] = f[2]; k[m] = f[3]; o[m] = f[4] } }
     { a[NR] = sec($1); mid = (sec($2) - a[NR]) / 2; mid = a[NR] + (mid < 0 ? 0 : mid > 0.5 ? 0.5 : mid); w[NR] = $3
       first[NR] = NR == 1 || w[NR - 1] ~ /([.?!]|…)$/
-      c = 1; for (i = 2; i <= m && o[i] <= mid; i++) c = i; own[NR] = turn[NR] = c }
+      c = 1; for (i = 2; i <= m && o[i] <= mid; i++) c = i; turn[NR] = c }
     END {
-      for (j = 2; j <= NR; j++) if (own[j] != own[j - 1] && !first[j])
+      for (j = 2; j <= NR; j++) if (turn[j] != turn[j - 1] && !first[j])
         for (d = 1; d <= 3; d++) {
           i = first[j - d] ? j - d : first[j + d] && !capital(w[j]) ? j + d : 0
-          # the words that move are of one speaker, and at least one word of that turn stays (after earlier moves too)
-          stay = k[own[j]] != k[own[j - 1]]
-          if (i && abs(a[i] - a[j]) <= 1.5 && (i < j ? all(i - stay, j - 1, k[own[j - 1]]) : all(j, i - 1 + stay, k[own[j]]))) {
-            for (x = i; x < j; x++) turn[x] = own[j]
-            for (x = j; x < i; x++) turn[x] = own[j - 1]
+          # the words that move are of one speaker, and at least one word of that turn stays; the turns are the
+          # ones after earlier moves, so they never go back in time
+          stay = k[turn[j]] != k[turn[j - 1]]
+          if (i && abs(a[i] - a[j]) <= 1.5 && (i < j ? all(i - stay, j - 1, k[turn[j - 1]]) : all(j, i - 1 + stay, k[turn[j]]))) {
+            for (x = i; x < j; x++) turn[x] = turn[j]
+            for (x = j; x < i; x++) turn[x] = turn[j - 1]
             break
           }
         }

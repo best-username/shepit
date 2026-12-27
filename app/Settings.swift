@@ -219,18 +219,26 @@ final class ModelStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
             return
         }
         DispatchQueue.global(qos: .utility).async {
-            let ok = sha256(of: part) == model.sha256
-            if ok { try? FileManager.default.moveItem(at: part, to: model.path) } else { try? FileManager.default.removeItem(at: part) }
+            var failure: String?
+            if sha256(of: part) == model.sha256 {
+                do { try FileManager.default.moveItem(at: part, to: model.path) }
+                catch { failure = String(localized: "could not save: \(error.localizedDescription)") }
+            } else {
+                failure = String(localized: "checksum mismatch, the file is deleted")
+            }
+            if failure != nil { try? FileManager.default.removeItem(at: part) }
             DispatchQueue.main.async {
-                if ok && self.wanted == model.file { UserDefaults.standard.set(model.file, forKey: "whisperModel") }
-                self.finish(model, ok ? nil : String(localized: "checksum mismatch, the file is deleted"))
+                if failure == nil && self.wanted == model.file { UserDefaults.standard.set(model.file, forKey: "whisperModel") }
+                self.finish(model, failure)
             }
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, let model = tasks[task.taskIdentifier] else { return }
-        finish(model, (error as NSError).code == NSURLErrorCancelled ? nil : error.localizedDescription)
+        let cancelled = (error as NSError).code == NSURLErrorCancelled
+        finish(model, cancelled ? nil : error.localizedDescription)
+        if cancelled && wanted == model.file { download(model) }  // turned on again before the cancel came through
     }
 
     private func finish(_ model: WhisperModel, _ failure: String?) {

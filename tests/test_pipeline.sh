@@ -425,7 +425,7 @@ grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || 
 
 # 23c. A phrase with no sentence end is cut (at a comma past 20 words, else at 40), so a reply inside it
 # is not shown minutes later. A turn that starts with a capital letter keeps its first word after a
-# sentence that was cut off.
+# sentence that was cut off. Snaps one after another keep the order of the words.
 (
   TAB="$(printf '\t')"; t() { printf '%s\n' "$2"; }
   eval "$(sed -n -e '/^place() {/,/^}/p' -e '/^lines() {/,/^}/p' "$HERE/process-call.sh")"
@@ -436,15 +436,20 @@ grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || 
       | LC_ALL=C sort -s -t "$TAB" -k1,1 | lines | awk '{ printf "%s%d ", $2, NF - 2 }'; echo
   done > "$T/long.txt"
   printf '%s\t%s\t%s\t%s\n' 10 11 1 0 12 14 2 1.3 > "$T/cut.turns"
-  for no in No. Ні.; do
+  for no in No. Ні. Świetnie. Évidemment.; do
     printf '00:00:0%s\t00:00:0%s\t%s\n' 0.100 0.300 and 0.400 0.600 then 0.700 0.900 we 1.350 1.600 $no 1.800 2.000 That \
         2.100 2.300 is 2.400 2.700 wrong. | place "$T/cut.wav" others 2 | lines
   done > "$T/cut.txt"
+  printf '%s\t%s\t%s\t%s\n' 10 10.3 1 0 20 20.3 2 0.6 30 30.3 2 1.2 40 40.3 2 1.8 50 50.3 2 2.4 60 60.3 3 3 > "$T/order.turns"
+  printf '00:00:0%s\t00:00:0%s\t%s\n' 0.050 0.150 Start 0.650 0.750 Well 1.480 1.580 we 1.850 1.950 agree. 2.450 2.550 Okay. 2.900 3.100 Done. \
+    | place "$T/order.wav" others 3 | LC_ALL=C sort -s -t "$TAB" -k1,1 | lines | cut -d' ' -f4- | tr '\n' ' ' > "$T/order.txt"
 )
 [ "$(cat "$T/long.txt")" = "$(printf '%s\n' 'Others:25 Me:1 Others:40 Others:35 ' 'Others:40 Me:1 Others:40 Others:20 ')" ] \
   || fail "a phrase without a sentence end: $(cat "$T/long.txt")"
-[ "$(cut -d' ' -f2- "$T/cut.txt")" = "$(printf '%s\n' 'Speaker 1: and then we' 'Speaker 2: No. That is wrong.' 'Speaker 1: and then we' 'Speaker 2: Ні. That is wrong.')" ] \
+[ "$(cut -d' ' -f2- "$T/cut.txt")" = "$(printf '%s\n' 'Speaker 1: and then we' 'Speaker 2: No. That is wrong.' 'Speaker 1: and then we' 'Speaker 2: Ні. That is wrong.' \
+    'Speaker 1: and then we' 'Speaker 2: Świetnie. That is wrong.' 'Speaker 1: and then we' 'Speaker 2: Évidemment. That is wrong.')" ] \
   || fail "a reply to a cut-off sentence: $(cat "$T/cut.txt")"
+[ "$(cat "$T/order.txt")" = "Start Well we agree. Okay. Done. " ] || fail "word order after two snaps: $(cat "$T/order.txt")"
 
 # 23d. By hand with only large-v3 on the Mac (turbo deleted, install.sh does not bring it back): large-v3.
 mkdir -p "$T/large-only" && touch "$T/large-only/ggml-large-v3-q5_0.bin"
