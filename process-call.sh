@@ -125,6 +125,7 @@ place() {
       if (!m) return x
       d = x - o[c]; if (d < 0) d = 0; if (d > e[c] - s[c]) d = e[c] - s[c]; return s[c] + d
     }
+    function all(from, to, spk,  x) { for (x = from; x <= to; x++) if (k[own[x]] != spk) return 0; return 1 }
     function flush() { if (text != "") print stamp(from), (who == "me" ? me : n <= 1 ? one : pre spk), stamp(last), text; text = "" }
     BEGIN { while ((getline line < tf) > 0) { split(line, f, "\t"); m++; s[m] = f[1]; e[m] = f[2]; k[m] = f[3]; o[m] = f[4] } }
     { a[NR] = sec($1); mid = (sec($2) - a[NR]) / 2; mid = a[NR] + (mid < 0 ? 0 : mid > 0.5 ? 0.5 : mid); w[NR] = $3
@@ -134,8 +135,9 @@ place() {
       for (j = 2; j <= NR; j++) if (own[j] != own[j - 1] && !first[j])
         for (d = 1; d <= 3; d++) {
           i = first[j - d] ? j - d : first[j + d] ? j + d : 0
-          if (i && abs(a[i] - a[j]) <= 1.5 && (k[own[j]] == k[own[j - 1]] ||
-              (i < j ? k[own[i - 1]] == k[own[j - 1]] : k[own[i]] == k[own[j]]))) {
+          # the words that move are of one speaker, and at least one word of that turn stays
+          stay = k[own[j]] != k[own[j - 1]]
+          if (i && abs(a[i] - a[j]) <= 1.5 && (i < j ? all(i - stay, j - 1, k[own[j - 1]]) : all(j, i - 1 + stay, k[own[j]]))) {
             for (x = i; x < j; x++) turn[x] = own[j]
             for (x = j; x < i; x++) turn[x] = own[j - 1]
             break

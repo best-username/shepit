@@ -78,9 +78,10 @@ voices (1.0 threshold, clusters under 15 s or 1.5% of the speech merged into the
 `<folder>/speakers` or `CALLREC_SPEAKERS`, people incl. me, forces it for a redo) — and, when the
 language is auto, the mic into turns, with Whisper's language per turn; Whisper runs once per
 language track (speech only), words mapped back to call time and speaker through `.turns` (a change
-of turn snaps to a near sentence start) and glued into phrases per channel; lines are phrases sorted
-by time, so one channel never cuts a sentence of the other; labels `Співрозмовник N` / `Speaker N`
-(`Інші` with one voice); a failed `diarize.py` gives one track per channel) → `fix` (the summary writer with
+of turn snaps to a near sentence start) and glued into phrases per channel (up to a sentence end,
+a new speaker or a 1.5 s pause); phrases sorted by time make lines, so one channel never cuts a phrase
+of the other: a new line on a new speaker, a pause over 3 s or past 40 words; labels
+`Співрозмовник N` / `Speaker N` (`Інші` with one voice); a failed `diarize.py` gives one track per channel) → `fix` (the summary writer with
 `fix-prompt.md` and the whole glossary corrects misheard names and terms; Whisper's text stays as
 `transcript-raw.txt`; a fix that changes the line count, a time or a speaker, or drops over 10% of
 the words is thrown away with a `warning: fix:` line; a failed fix is not fatal; skipped once

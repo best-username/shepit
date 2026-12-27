@@ -400,16 +400,21 @@ grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || 
 [ "$(cat "$T/snap.txt")" = "$(printf '%s\n' '[00:00:10] Speaker 1: Is it ready?' '[00:00:20] Speaker 2: Not yet, almost done.' '[00:00:21] Me: Fine.')" ] \
   || fail "phrases: $(cat "$T/snap.txt")"
 
-# 23b. A reply shorter than the snap keeps its speaker, though the next sentence starts right after it.
+# 23b. Replies shorter than the snap keep their speakers: one before a sentence start, two in a row after one.
 (
   TAB="$(printf '\t')"; t() { printf '%s\n' "$2"; }
   eval "$(sed -n -e '/^place() {/,/^}/p' -e '/^lines() {/,/^}/p' "$HERE/process-call.sh")"
   printf '%s\t%s\t%s\t%s\n' 10.0 12.0 1 0.0 12.0 12.6 2 2.0 13.0 15.0 1 2.6 > "$T/short.turns"
   printf '00:00:0%s\t00:00:0%s\t%s\n' 0.100 0.500 Is 0.500 1.000 it 1.000 1.900 ready 2.050 2.500 yes. 2.700 3.000 Good. \
     | place "$T/short.wav" others 2 | lines > "$T/short.txt"
+  printf '%s\t%s\t%s\t%s\n' 10 10.3 1 0 11 11.3 2 0.6 12 12.3 1 1.2 13 14 3 1.8 > "$T/row.turns"
+  printf '00:00:0%s\t00:00:0%s\t%s\n' 0.050 0.250 Ready. 0.650 0.850 Yes 1.250 1.450 okay 1.850 2.050 "let's" 2.200 2.400 begin. \
+    | place "$T/row.wav" others 3 | lines > "$T/row.txt"
 )
 [ "$(cat "$T/short.txt")" = "$(printf '%s\n' '[00:00:10] Speaker 1: Is it ready' '[00:00:12] Speaker 2: yes.' '[00:00:13] Speaker 1: Good.')" ] \
   || fail "short reply: $(cat "$T/short.txt")"
+[ "$(cat "$T/row.txt")" = "$(printf '%s\n' '[00:00:10] Speaker 1: Ready.' '[00:00:11] Speaker 2: Yes' '[00:00:12] Speaker 1: okay' "[00:00:13] Speaker 3: let's begin.")" ] \
+  || fail "short replies in a row: $(cat "$T/row.txt")"
 
 # 24. Installed with Homebrew: process-call.sh runs from a copy of its keg, so a `brew upgrade` that
 # deletes the old keg mid-run (here: Whisper deletes it) does not break the steps after it (the
