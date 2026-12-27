@@ -61,7 +61,7 @@ class Shepit < Formula
 
   def caveats
     <<~EOS
-      Finish the setup: it downloads the speech models once (~900 MB) and puts Shepit in ~/Applications:
+      Finish the setup: it downloads the speech models once (~1.1 GB) and puts Shepit in ~/Applications:
         shepit-setup
       Then allow the microphone and system audio:
         call --test

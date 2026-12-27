@@ -52,7 +52,7 @@ say "$(t "Python для обробки (uv качає Python 3.12 і numpy од�
 uv run --quiet --no-project --python 3.12 --with numpy python -c 'import numpy'
 uv run --quiet --no-project --python 3.12 --with numpy --with sherpa-onnx==2.0.3 python -c 'import sherpa_onnx'  # diarize.py; the same pin as process-call.sh
 
-say "$(t "Моделі розпізнавання (~900 МБ, один раз)" "Speech recognition models (~900 MB, once)")"
+say "$(t "Моделі розпізнавання (~1,1 ГБ, один раз)" "Speech recognition models (~1.1 GB, once)")"
 mkdir -p "$M"
 fetch() {  # fetch <file> <url> <sha256>; a broken download resumes on the next run
   echo "$3  $M/$1" | shasum -a 256 -c --status 2>/dev/null && return 0
@@ -60,8 +60,8 @@ fetch() {  # fetch <file> <url> <sha256>; a broken download resumes on the next 
   echo "$3  $M/$1.part" | shasum -a 256 -c --status || { rm -f "$M/$1.part"; echo "$1: checksum mismatch" >&2; exit 1; }
   mv "$M/$1.part" "$M/$1"
 }
-fetch ggml-large-v3-turbo-q8_0.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin \
-  317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1
+fetch ggml-large-v3-q5_0.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-q5_0.bin \
+  d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1
 fetch ggml-silero-v5.1.2.bin https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin \
   29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf
 

@@ -98,7 +98,7 @@ grep -q 'clean: echo' "$T/run1.log" || fail "no clean line"
 for f in raw16k.wav mix16k.wav .tmp; do [ ! -e "$N/$f" ] || fail "$f left behind"; done
 ! ls "$N"/*.part >/dev/null 2>&1 || fail ".part files left behind"
 [ "$(cat "$N/transcript.txt")" = "$(printf '%s\n' '[00:00:00] Інші: Вітаю, обговорюємо SLA.' '[00:00:01] Я: Я кажу. Так.' \
-  '[00:00:02] Інші: Другий рядок.' '[00:00:09] Інші: Пізніше. (Я: Угу.) Ще.')" ] || fail "transcript: $(cat "$N/transcript.txt")"
+  '[00:00:02] Інші: Другий рядок.' '[00:00:09] Інші: Пізніше.' '[00:00:09] Я: Угу.' '[00:00:09] Інші: Ще.')" ] || fail "transcript: $(cat "$N/transcript.txt")"
 for f in me16k.wav others16k.wav; do [ ! -e "$N/$f" ] || fail "$f left behind"; done
 head -1 "$N/transcript-raw.txt" | grep -q 'Інші: Привіт, обговорюємо' || fail "Whisper's transcript not kept as transcript-raw.txt"
 grep -q 'Вітаю, обговорюємо' "$FAKE_CLAUDE_IN" || fail "summary did not get the fixed transcript"
@@ -111,6 +111,7 @@ grep -q -- '--no-session-persistence .*auto-memory-off=1 ' "$FAKE_CLAUDE_IN.args
   || fail "claude leaves the call in ~/.claude/projects: $(cat "$FAKE_CLAUDE_IN.args")"
 grep -q -- '--effort high .*effort-env=high$' "$FAKE_CLAUDE_IN.args" \
   || fail "summary effort not pinned to high: $(cat "$FAKE_CLAUDE_IN.args")"
+grep -q 'whisper: ggml-large-v3-q5_0, language uk$' "$T/run1.log" || fail "the model and the language are not in the log"
 head -1 "$N/summary.md" | grep -qx -- '---' || fail "summary.md lost its front matter"
 grep -q "done: $N" "$T/run1.log" || fail "no done line"
 
@@ -384,6 +385,21 @@ grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || 
 [ ! -e "$D/.tmp" ] || fail "diarization: .tmp left behind"
 ! ls "$D"/*.wav >/dev/null 2>&1 || fail "diarization: wav files left behind"
 
+# 23a. Whisper stamps the first words of a turn a little early, inside the turn before: they go with
+# their sentence, not on the end of the other speaker's line. A reply inside a sentence of the other
+# channel does not cut that sentence.
+(
+  TAB="$(printf '\t')"; t() { printf '%s\n' "$2"; }
+  eval "$(sed -n -e '/^place() {/,/^}/p' -e '/^lines() {/,/^}/p' "$HERE/process-call.sh")"
+  printf '%s\t%s\t%s\t%s\n' 10.0 13.0 1 0.0 20.0 23.0 2 3.3 > "$T/snap.turns"
+  { printf '00:00:0%s\t00:00:0%s\t%s\n' 0.100 0.500 Is 0.500 1.000 it 1.000 1.500 ready? 2.500 2.700 Not 2.700 2.900 yet, \
+      3.400 3.800 almost 3.800 4.200 done. | place "$T/snap.wav" others 2
+    printf '00:00:%s\t00:00:%s\t%s\n' 21.000 21.200 Fine. | place "$T/none.wav" me 2; } \
+    | LC_ALL=C sort -s -t "$TAB" -k1,1 | lines > "$T/snap.txt"
+)
+[ "$(cat "$T/snap.txt")" = "$(printf '%s\n' '[00:00:10] Speaker 1: Is it ready?' '[00:00:20] Speaker 2: Not yet, almost done.' '[00:00:21] Me: Fine.')" ] \
+  || fail "phrases: $(cat "$T/snap.txt")"
+
 # 24. Installed with Homebrew: process-call.sh runs from a copy of its keg, so a `brew upgrade` that
 # deletes the old keg mid-run (here: Whisper deletes it) does not break the steps after it (the
 # summary reads summary-prompt.md); the downloaded models come from CALLREC_MODELS; the copy goes.
@@ -400,7 +416,7 @@ TMPDIR="$T/brew-tmp" WHISPER_BIN="$T/upgrading-whisper" CALLREC_MODELS="$T/user-
   "$T/opt/shepit/libexec/process-call.sh" "$D" > "$T/run24.log" 2>&1 || { cat "$T/run24.log"; fail "homebrew run"; }
 [ ! -e "$KEG" ] || fail "homebrew: the fake upgrade did not delete the keg"
 ls -d "$CALLS_DIR"/2026-10-17-0600-sla-test-call >/dev/null 2>&1 || { cat "$T/run24.log"; fail "homebrew: no summary after the keg went"; }
-grep -q -- "$T/user-models/ggml-large-v3-turbo-q8_0.bin" "$T/whisper-args" || fail "homebrew: Whisper model not from CALLREC_MODELS"
+grep -q -- "$T/user-models/ggml-large-v3-q5_0.bin" "$T/whisper-args" || fail "homebrew: Whisper model not from CALLREC_MODELS"
 grep -q -- "$T/user-models/ggml-silero-v5.1.2.bin" "$T/whisper-args" || fail "homebrew: VAD model not from CALLREC_MODELS"
 [ -z "$(ls -A "$T/brew-tmp")" ] || fail "homebrew: pipeline copy left in TMPDIR: $(ls "$T/brew-tmp")"
 

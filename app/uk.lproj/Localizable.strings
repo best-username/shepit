@@ -37,7 +37,7 @@
 "Detect automatically" = "Визначати автоматично";
 "Download" = "Завантажити";
 "Empty: the model from the Codex settings. High depth." = "Порожньо — модель з налаштувань Codex. Глибина висока.";
-"Fast: an hour of a call takes ~1.5 min. The default." = "Швидка: година дзвінка — ~1,5 хв. За замовчуванням.";
+"The full model: an hour of a call takes ~5 min. The default." = "Повна модель: година дзвінка — ~5 хв. За замовчуванням.";
 "Folder" = "Тека";
 "Found: %@" = "Знайдено: %@";
 "Found: %@. It must be signed in: codex login." = "Знайдено: %@. Має бути залогінений: codex login.";
@@ -95,7 +95,7 @@
 "The call has ended. Recording stopped" = "Дзвінок закінчився — запис зупинено";
 "the call is silent for %lld min" = "дзвінок мовчить %lld хв";
 "The chosen one is not connected" = "Обраний зараз не підключений";
-"The full model: ~2.5 times slower (an hour takes ~4 min), fuller in places on a trial." = "Повна модель: у ~2,5 раза повільніша (година — ~4 хв), на пробі місцями повніша.";
+"~2.5 times faster (an hour takes ~2 min), but mishears more." = "У ~2,5 раза швидша (година — ~2 хв), але частіше чує не те.";
 "the mic" = "мікрофон";
 "the mic channel is all zeros" = "канал мікрофона — суцільні нулі";
 "Transcript" = "Транскрипт";

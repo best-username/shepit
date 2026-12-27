@@ -139,17 +139,22 @@ struct WhisperModel: Identifiable {
     var installed: Bool { FileManager.default.fileExists(atPath: path.path) }
 
     static let all = [
-        WhisperModel(file: "ggml-large-v3-turbo-q8_0.bin", name: "Whisper large-v3 turbo",
-                     detail: String(localized: "Fast: an hour of a call takes ~1.5 min. The default."), bytes: 874_188_075,
-                     sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1"),
         WhisperModel(file: "ggml-large-v3-q5_0.bin", name: "Whisper large-v3",
-                     detail: String(localized: "The full model: ~2.5 times slower (an hour takes ~4 min), fuller in places on a trial."), bytes: 1_081_140_203,
+                     detail: String(localized: "The full model: an hour of a call takes ~5 min. The default."), bytes: 1_081_140_203,
                      sha256: "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1"),
+        WhisperModel(file: "ggml-large-v3-turbo-q8_0.bin", name: "Whisper large-v3 turbo",
+                     detail: String(localized: "~2.5 times faster (an hour takes ~2 min), but mishears more."), bytes: 874_188_075,
+                     sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1"),
     ]
 
-    /// The chosen model when its file is there, else the default.
+    /// The chosen model when its file is there, else the default, else the other one if only that is there.
     static func selected(_ defaults: UserDefaults = .standard) -> WhisperModel {
-        all.first { $0.file == defaults.string(forKey: "whisperModel") && $0.installed } ?? all[0]
+        selected(defaults.string(forKey: "whisperModel"))
+    }
+
+    /// Views pass their @AppStorage value: SwiftUI redraws a view only for a setting its body reads.
+    static func selected(_ file: String?) -> WhisperModel {
+        all.first { $0.file == file && $0.installed } ?? all.first { $0.installed } ?? all[0]
     }
 }
 
@@ -480,7 +485,7 @@ struct SettingsView: View {
             Divider()
             HStack {
                 Circle().fill(.green).frame(width: 7, height: 7)
-                Button(WhisperModel.selected().name) { tab = "models" }.buttonStyle(.plain)
+                Button(WhisperModel.selected(whisperModel).name) { tab = "models" }.buttonStyle(.plain)
                 Spacer()
                 if case .available = updater.state {
                     Button("Update available") { tab = "about" }.buttonStyle(.link).foregroundStyle(.pink)
@@ -805,7 +810,7 @@ private struct ModelsTab: View {
     }
 
     private func row(_ model: WhisperModel) -> some View {
-        let inUse = WhisperModel.selected().file == model.file
+        let inUse = WhisperModel.selected(selected).file == model.file
         let size = ByteCountFormatter.string(fromByteCount: model.bytes, countStyle: .file)
         return HStack {
             Image(systemName: inUse ? "largecircle.fill.circle" : "circle")
