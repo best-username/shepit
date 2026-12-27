@@ -1,6 +1,6 @@
 #!/bin/bash
 # One-step setup on a new Mac: ./install.sh in the cloned repo. Safe to run again; each step is
-# skipped when already done. Needs Apple Silicon, macOS 15+, Homebrew; ~1 GB of models.
+# skipped when already done. Needs Apple Silicon, macOS 15+, Homebrew; ~1.1 GB of models.
 # Installed with Homebrew it runs as shepit-setup (SHEPIT_HOMEBREW = the formula's opt prefix): the
 # formula has installed the tools and built the app, so it fetches the models into
 # ~/Library/Application Support/Shepit, brings them over from a git install, and puts the app in place.

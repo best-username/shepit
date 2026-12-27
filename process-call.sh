@@ -111,8 +111,8 @@ transcribe() {
 # per turn) says whose a word is: the last turn starting in the track at or before the word's middle
 # (at most 0.5 s in: Whisper stretches the end of a word over the silence after it);
 # its time is clamped into that turn. Whisper's times drift, so a change of turn within 3 words and
-# 1.5 s of a sentence start moves there. No turns file: the track is the whole channel, times stay,
-# one speaker. A phrase ends with a sentence, a turn's speaker or a pause (1.5 s from word to word), so
+# 1.5 s of a sentence start moves there, unless a whole short reply would go to the other speaker. No
+# turns file: the track is the whole channel, times stay, one speaker. A phrase ends with a sentence, a turn's speaker or a pause (1.5 s from word to word), so
 # the other channel never cuts into it. Labels: Я / Інші (one voice among the others) /
 # Співрозмовник N, in English Me / Others / Speaker N.
 place() {
@@ -134,7 +134,8 @@ place() {
       for (j = 2; j <= NR; j++) if (own[j] != own[j - 1] && !first[j])
         for (d = 1; d <= 3; d++) {
           i = first[j - d] ? j - d : first[j + d] ? j + d : 0
-          if (i && abs(a[i] - a[j]) <= 1.5) {
+          if (i && abs(a[i] - a[j]) <= 1.5 && (k[own[j]] == k[own[j - 1]] ||
+              (i < j ? k[own[i - 1]] == k[own[j - 1]] : k[own[i]] == k[own[j]]))) {
             for (x = i; x < j; x++) turn[x] = own[j]
             for (x = j; x < i; x++) turn[x] = own[j - 1]
             break
