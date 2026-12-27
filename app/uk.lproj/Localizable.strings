@@ -36,7 +36,7 @@
 "Depth" = "Глибина";
 "Detect automatically" = "Визначати автоматично";
 "Downloaded" = "Завантажено";
-"Downloading: calls use the other model until it is here" = "Завантажується: доти дзвінки розпізнає інша модель";
+"Downloading: it turns on when it is here" = "Завантажується: увімкнеться, щойно завантажиться";
 "Empty: the model from the Codex settings. High depth." = "Порожньо — модель з налаштувань Codex. Глибина висока.";
 "Fast: an hour of a call takes ~2 min. The default." = "Швидка: година дзвінка — ~2 хв. За замовчуванням.";
 "Folder" = "Тека";
@@ -59,6 +59,7 @@
 "No recordings yet" = "Записів ще немає";
 "Nobody — transcript only" = "Ніхто — лише транскрипт";
 "Not checked yet" = "Ще не перевіряв";
+"Not downloaded: it downloads when you turn it on" = "Не завантажено: завантажиться, коли її ввімкнеш";
 "Not recording %@. If the call is on, check Shepit's permissions in Privacy & Security, then call --test" = "Не пишеться %@. Якщо дзвінок уже йде — перевір дозволи Shepit у Privacy & Security, потім call --test";
 "Open" = "Відкрити";
 "Open at login" = "Запускати під час входу";
@@ -96,8 +97,7 @@
 "The call has ended. Recording stopped" = "Дзвінок закінчився — запис зупинено";
 "the call is silent for %lld min" = "дзвінок мовчить %lld хв";
 "The chosen one is not connected" = "Обраний зараз не підключений";
-"The full model: ~2.5 times slower (an hour takes ~5 min), reads better on a trial." = "Повна модель: у ~2,5 раза повільніша (година — ~5 хв), на пробі текст читається краще.";
-"Not downloaded: Use downloads it" = "Не завантажено: завантажиться, коли її ввімкнеш";
+"The full model: ~2.5 times slower (an hour takes ~5 min), the text read better in a test." = "Повна модель: у ~2,5 раза повільніша (година — ~5 хв), на пробі текст читається краще.";
 "the mic" = "мікрофон";
 "the mic channel is all zeros" = "канал мікрофона — суцільні нулі";
 "Transcript" = "Транскрипт";

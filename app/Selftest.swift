@@ -193,6 +193,10 @@ func runSelftest() {
     // Models: a chosen model that is not downloaded falls back to the default; SHA-256 of a file.
     settings.set("ggml-no-such-model.bin", forKey: "whisperModel")
     precondition(WhisperModel.selected(settings).file == WhisperModel.selected(nil).file)
+    let turbo = WhisperModel.all[0].file, large = WhisperModel.all[1].file
+    let chosen = { (file: String?, here: [String]) in WhisperModel.selected(file, installed: { here.contains($0.file) }).file }
+    precondition(chosen(large, [turbo, large]) == large && chosen(turbo, [turbo, large]) == turbo && chosen(nil, [turbo, large]) == turbo)
+    precondition(chosen(large, [turbo]) == turbo && chosen(turbo, [large]) == large && chosen(nil, [large]) == large && chosen(large, []) == turbo)
     precondition(Settings.pipelineEnvironment([:], settings, apiKey: key)["CALLREC_MODEL"]?.hasSuffix("models/\(WhisperModel.selected(nil).file)") == true)
     precondition(WhisperModel.all[0].file == "ggml-large-v3-turbo-q8_0.bin")  // the default, the same as install.sh and process-call.sh
     let abc = base.appendingPathComponent("abc.txt")

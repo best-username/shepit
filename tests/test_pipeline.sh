@@ -394,10 +394,10 @@ grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || 
   printf '%s\t%s\t%s\t%s\n' 10.0 13.0 1 0.0 20.0 23.0 2 3.3 > "$T/snap.turns"
   { printf '00:00:0%s\t00:00:0%s\t%s\n' 0.100 0.500 Is 0.500 1.000 it 1.000 1.500 ready? 2.500 2.700 Not 2.700 2.900 yet, \
       3.400 3.800 almost 3.800 4.200 done. | place "$T/snap.wav" others 2
-    printf '00:00:%s\t00:00:%s\t%s\n' 21.000 21.200 Fine. | place "$T/none.wav" me 2; } \
+    printf '00:00:%s\t00:00:%s\t%s\n' 20.300 20.400 Fine. | place "$T/none.wav" me 2; } \
     | LC_ALL=C sort -s -t "$TAB" -k1,1 | lines > "$T/snap.txt"
 )
-[ "$(cat "$T/snap.txt")" = "$(printf '%s\n' '[00:00:10] Speaker 1: Is it ready?' '[00:00:20] Speaker 2: Not yet, almost done.' '[00:00:21] Me: Fine.')" ] \
+[ "$(cat "$T/snap.txt")" = "$(printf '%s\n' '[00:00:10] Speaker 1: Is it ready?' '[00:00:20] Speaker 2: Not yet, almost done.' '[00:00:20] Me: Fine.')" ] \
   || fail "phrases: $(cat "$T/snap.txt")"
 
 # 23b. Replies shorter than the snap keep their speakers: one before a sentence start, two in a row after one,
@@ -423,7 +423,30 @@ grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || 
 [ "$(cut -d' ' -f2- "$T/both.txt")" = "$(printf '%s\n' 'Speaker 1: So this is right.' 'Speaker 2: Yes sure' 'Speaker 1: then we go.')" ] \
   || fail "a reply snapped at both ends: $(cat "$T/both.txt")"
 
-# 23c. By hand with only large-v3 on the Mac (turbo deleted, install.sh does not bring it back): large-v3.
+# 23c. A phrase with no sentence end is cut (at a comma past 20 words, else at 40), so a reply inside it
+# is not shown minutes later. A turn that starts with a capital letter keeps its first word after a
+# sentence that was cut off.
+(
+  TAB="$(printf '\t')"; t() { printf '%s\n' "$2"; }
+  eval "$(sed -n -e '/^place() {/,/^}/p' -e '/^lines() {/,/^}/p' "$HERE/process-call.sh")"
+  words() { awk -v comma="$1" 'BEGIN { for (i = 0; i < 100; i++) printf "00:%02d:%06.3f\t00:%02d:%06.3f\tw%d%s\n", i / 120, (i / 2) % 60, i / 120, (i / 2) % 60 + 0.4, i, (i == comma ? "," : "") }'; }
+  for comma in 24 none; do
+    { words $comma | place "$T/none.wav" others 1
+      printf '00:00:%s\t00:00:%s\t%s\n' 02.100 02.300 Yes. | place "$T/none.wav" me 1; } \
+      | LC_ALL=C sort -s -t "$TAB" -k1,1 | lines | awk '{ printf "%s%d ", $2, NF - 2 }'; echo
+  done > "$T/long.txt"
+  printf '%s\t%s\t%s\t%s\n' 10 11 1 0 12 14 2 1.3 > "$T/cut.turns"
+  for no in No. Ні.; do
+    printf '00:00:0%s\t00:00:0%s\t%s\n' 0.100 0.300 and 0.400 0.600 then 0.700 0.900 we 1.350 1.600 $no 1.800 2.000 That \
+        2.100 2.300 is 2.400 2.700 wrong. | place "$T/cut.wav" others 2 | lines
+  done > "$T/cut.txt"
+)
+[ "$(cat "$T/long.txt")" = "$(printf '%s\n' 'Others:25 Me:1 Others:40 Others:35 ' 'Others:40 Me:1 Others:40 Others:20 ')" ] \
+  || fail "a phrase without a sentence end: $(cat "$T/long.txt")"
+[ "$(cut -d' ' -f2- "$T/cut.txt")" = "$(printf '%s\n' 'Speaker 1: and then we' 'Speaker 2: No. That is wrong.' 'Speaker 1: and then we' 'Speaker 2: Ні. That is wrong.')" ] \
+  || fail "a reply to a cut-off sentence: $(cat "$T/cut.txt")"
+
+# 23d. By hand with only large-v3 on the Mac (turbo deleted, install.sh does not bring it back): large-v3.
 mkdir -p "$T/large-only" && touch "$T/large-only/ggml-large-v3-q5_0.bin"
 m="$(unset CALLREC_MODEL; CALLREC_MODELS="$T/large-only"; eval "$(sed -n '/^MODEL=/,/^VAD_MODEL=/p' "$HERE/process-call.sh")"; echo "$MODEL")"
 [ "$m" = "$T/large-only/ggml-large-v3-q5_0.bin" ] || fail "only large-v3 on the Mac: $m"
