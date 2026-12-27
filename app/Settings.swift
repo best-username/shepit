@@ -219,16 +219,16 @@ final class ModelStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
             return
         }
         DispatchQueue.global(qos: .utility).async {
-            var failure: String?
-            if sha256(of: part) == model.sha256 {
-                do { try FileManager.default.moveItem(at: part, to: model.path) }
-                catch { failure = String(localized: "could not save: \(error.localizedDescription)") }
-            } else {
-                failure = String(localized: "checksum mismatch, the file is deleted")
-            }
-            if failure != nil { try? FileManager.default.removeItem(at: part) }
+            let ok = sha256(of: part) == model.sha256
             DispatchQueue.main.async {
-                if failure == nil && self.wanted == model.file { UserDefaults.standard.set(model.file, forKey: "whisperModel") }
+                var failure = ok ? nil : String(localized: "checksum mismatch, the file is deleted")
+                if ok && self.wanted == model.file {  // else cancelled meanwhile: not kept
+                    do {
+                        try FileManager.default.moveItem(at: part, to: model.path)
+                        UserDefaults.standard.set(model.file, forKey: "whisperModel")
+                    } catch { failure = String(localized: "could not save: \(error.localizedDescription)") }
+                }
+                try? FileManager.default.removeItem(at: part)  // still there unless it became the model
                 self.finish(model, failure)
             }
         }

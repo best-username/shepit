@@ -86,7 +86,7 @@ make_call() {
 # 1. Full run on a folder without a user-given name.
 D="$(make_call 2026-10-15-1432)"
 printf '%s\nreq-1\n' "$D" > "$CALLS_DIR/.current"
-"$HERE/process-call.sh" "$D" > "$T/run1.log" 2>&1 || { cat "$T/run1.log"; fail "first run"; }
+CALLREC_MODELS="$T/no-models" "$HERE/process-call.sh" "$D" > "$T/run1.log" 2>&1 || { cat "$T/run1.log"; fail "first run"; }
 N="$D-sla-test-call"
 [ -d "$N" ] || fail "folder not renamed to the slug"
 [ "$(cat "$CALLS_DIR/.current")" = "$(printf '%s\nreq-1' "$N")" ] || fail ".current not updated: $(cat "$CALLS_DIR/.current")"
@@ -354,6 +354,7 @@ fi
 echo "$lang $(basename "${files[0]}")" >> "$FAKE_TRACKS"
 turns="${files[0]%.wav}.turns"
 [ -f "$turns" ] || exit 0
+cut -f5 "$turns" >> "$FAKE_TRACKS.numbers"
 awk -F '\t' '{ t = $4 + 0.2; printf "[%02d:%02d:%06.3f --> 00:00:00.000]   w%s\n", int(t / 3600), int(t / 60) % 60, t - int(t / 60) * 60, $3 }' "$turns"
 EOF2
 chmod +x "$T/diar-whisper"
@@ -378,6 +379,7 @@ FAKE_TRACKS="$T/tracks" WHISPER_BIN="$T/diar-whisper" CALLREC_DIARIZE=on CALLREC
   "$HERE/process-call.sh" "$D" > "$T/run23.log" 2>&1 || { cat "$T/run23.log"; fail "diarization run"; }
 grep -q 'transcript: 2 speaker(s) among the others; languages: en' "$T/run23.log" || { cat "$T/run23.log"; fail "diarization: speakers"; }
 [ "$(sort "$T/tracks")" = "en others-en.wav" ] || fail "diarization: tracks $(cat "$T/tracks")"
+[ "$(tr '\n' ' ' < "$T/tracks.numbers")" = "0 1 2 3 " ] || fail "diarization: turn numbers $(cat "$T/tracks.numbers")"
 # the voices alternate: w1, w2, w1, w2, each at its own turn's call time (the first after 1 s of silence)
 [ "$(sed -E 's/^\[[0-9:]+\] //' "$D/transcript.txt" | tr '\n' ' ')" = "Співрозмовник 1: w1 Співрозмовник 2: w2 Співрозмовник 1: w1 Співрозмовник 2: w2 " ] \
   || fail "diarization: transcript $(cat "$D/transcript.txt")"
@@ -425,7 +427,9 @@ grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || 
 
 # 23c. A phrase with no sentence end is cut (at a comma past 20 words, else at 40), so a reply inside it
 # is not shown minutes later. A turn that starts with a capital letter keeps its first word after a
-# sentence that was cut off. Snaps one after another keep the order of the words.
+# sentence that was cut off. Snaps one after another keep the order of the words. A turn on another
+# language's track (the fifth column skips a number) ends a phrase and is not jumped over by a whole turn.
+# A word stretched over the silence after it stays with its speaker.
 (
   TAB="$(printf '\t')"; t() { printf '%s\n' "$2"; }
   eval "$(sed -n -e '/^place() {/,/^}/p' -e '/^lines() {/,/^}/p' "$HERE/process-call.sh")"
@@ -443,6 +447,16 @@ grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || 
   printf '%s\t%s\t%s\t%s\n' 10 10.3 1 0 20 20.3 2 0.6 30 30.3 2 1.2 40 40.3 2 1.8 50 50.3 2 2.4 60 60.3 3 3 > "$T/order.turns"
   printf '00:00:0%s\t00:00:0%s\t%s\n' 0.050 0.150 Start 0.650 0.750 Well 1.480 1.580 we 1.850 1.950 agree. 2.450 2.550 Okay. 2.900 3.100 Done. \
     | place "$T/order.wav" others 3 | LC_ALL=C sort -s -t "$TAB" -k1,1 | lines | cut -d' ' -f4- | tr '\n' ' ' > "$T/order.txt"
+  printf '%s\t%s\t%s\t%s\t%s\n' 10 10.4 1 0 0 11.2 11.6 1 0.7 2 > "$T/uk.turns"
+  printf '%s\t%s\t%s\t%s\t%s\n' 10.6 11 2 0 1 > "$T/en.turns"
+  for uk in '0.050 0.250 Почнемо' '0.020 0.090 Ми 0.100 0.190 маємо 0.200 0.290 почати 0.300 0.390 зараз'; do
+    { printf '00:00:0%s\t00:00:0%s\t%s\n' $uk 0.750 0.950 далі. | place "$T/uk.wav" others 2
+      printf '00:00:0%s\t00:00:0%s\t%s\n' 0.050 0.250 Yes. | place "$T/en.wav" others 2; } \
+      | LC_ALL=C sort -s -t "$TAB" -k1,1 | lines | cut -d' ' -f4- | tr '\n' ' '; echo
+  done > "$T/languages.txt"
+  printf '%s\t%s\t%s\t%s\n' 10 12 1 0 13 15 2 2.3 > "$T/stretched.turns"
+  printf '00:00:0%s\t00:00:0%s\t%s\n' 0.100 0.400 are 0.500 0.900 you 1.500 3.700 ready 2.500 2.700 yes 2.800 3.000 sure. \
+    | place "$T/stretched.wav" others 2 | lines | cut -d' ' -f2- > "$T/stretched.txt"
 )
 [ "$(cat "$T/long.txt")" = "$(printf '%s\n' 'Others:25 Me:1 Others:40 Others:35 ' 'Others:40 Me:1 Others:40 Others:20 ')" ] \
   || fail "a phrase without a sentence end: $(cat "$T/long.txt")"
@@ -450,6 +464,9 @@ grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || 
     'Speaker 1: and then we' 'Speaker 2: Świetnie. That is wrong.' 'Speaker 1: and then we' 'Speaker 2: Évidemment. That is wrong.')" ] \
   || fail "a reply to a cut-off sentence: $(cat "$T/cut.txt")"
 [ "$(cat "$T/order.txt")" = "Start Well we agree. Okay. Done. " ] || fail "word order after two snaps: $(cat "$T/order.txt")"
+[ "$(cat "$T/languages.txt")" = "$(printf '%s\n' 'Почнемо Yes. далі. ' 'Ми маємо почати зараз Yes. далі. ')" ] \
+  || fail "a turn in another language: $(cat "$T/languages.txt")"
+[ "$(cat "$T/stretched.txt")" = "$(printf '%s\n' 'Speaker 1: are you ready' 'Speaker 2: yes sure.')" ] || fail "a stretched word: $(cat "$T/stretched.txt")"
 
 # 23d. By hand with only large-v3 on the Mac (turbo deleted, install.sh does not bring it back): large-v3.
 mkdir -p "$T/large-only" && touch "$T/large-only/ggml-large-v3-q5_0.bin"

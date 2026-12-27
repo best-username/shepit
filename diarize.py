@@ -16,8 +16,9 @@ long, the guess is sure, and the language is one of the call's. --language <code
 
 For each language l it writes <out-dir>/<prefix>-<l>.wav: that language's turns one after another,
 0.3 s apart, nothing else, so Whisper works on speech only; and <same name>.turns, one line per
-turn: start and end in the call, speaker, offset in the track (s). The pipeline maps every word
-back to its call time and speaker with it. Speakers are numbered by their first turn. Prints the
+turn: start and end in the call, speaker, offset in the track (s), number among all
+turns of the channel (a gap in the numbers = a turn on another language's track). The pipeline maps every
+word back to its call time and speaker with it. Speakers are numbered by their first turn. Prints the
 tracks: file, language (TAB-separated); logs a summary to stderr. Env: WHISPER_BIN (whisper-cli),
 CALLREC_MODEL (the Whisper model).
 
@@ -223,11 +224,11 @@ def main() -> None:
     gap = np.zeros(int(GAP * RATE), dtype=np.int16)
     for lang in sorted(set(languages)):
         parts, lines, offset = [], [], 0.0
-        for (s, e, k), l in zip(turns, languages):
+        for i, ((s, e, k), l) in enumerate(zip(turns, languages)):
             if l != lang:
                 continue
             clip = audio[int(s * RATE):min(int(e * RATE), len(audio))]
-            lines.append(f"{s:.3f}\t{e:.3f}\t{k}\t{offset:.3f}\n")
+            lines.append(f"{s:.3f}\t{e:.3f}\t{k}\t{offset:.3f}\t{i}\n")
             parts += [clip, gap]
             offset += (len(clip) + len(gap)) / RATE
         path = a.out / f"{a.prefix}-{lang}.wav"

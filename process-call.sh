@@ -110,15 +110,15 @@ transcribe() {
     | sed -nE "s/^\[([0-9:]+\.[0-9]+) --> ([0-9:]+\.[0-9]+)\] +([^ ].*)\$/\1${TAB}\2${TAB}\3/p"
 }
 # place <track.wav> <me|others> <n>: Whisper's words of a track → phrases at their call time:
-# <start> TAB <speaker> TAB <last word's start> TAB <text>. <track>.turns (start, end, speaker, offset in the track
-# per turn) says whose a word is: the last turn starting in the track at or before the word's middle
+# <start> TAB <speaker> TAB <last word's start> TAB <text>. <track>.turns (start, end, speaker, offset in the track,
+# number in the channel per turn) says whose a word is: the last turn starting in the track at or before the word's middle
 # (at most 0.5 s in: Whisper stretches the end of a word over the silence after it; 0.3 s, the gap
 # between turns, gives more words to the wrong speaker); its time is clamped into that turn. Whisper's
 # times drift, so a change of turn within 3 words and 1.5 s of a sentence start moves there, unless a
 # whole short reply would go to the other speaker or the turn already starts with a capital letter (a
 # reply to a cut-off sentence). No turns file: the track is the whole channel, times stay, one speaker.
-# A phrase ends with a sentence, a turn's speaker or a pause (1.5 s from word to word), so the other
-# channel never cuts into it; Whisper can go a minute without a full stop, so past 20 words it also
+# A phrase ends with a sentence, a turn's speaker, a turn on another language's track (a skipped number)
+# or a pause (1.5 s from word to word), so the other channel never cuts into it; Whisper can go a minute without a full stop, so past 20 words it also
 # ends at a comma, at 40 anywhere.
 # Labels: Я / Інші (one voice among the others) / Співрозмовник N, in English Me / Others / Speaker N.
 place() {
@@ -133,9 +133,11 @@ place() {
     }
     # LC_ALL=C: awk sees bytes, so capitals past A-Z are listed, not a range
     function capital(x) { return x ~ /^([A-Z]|А|Б|В|Г|Ґ|Д|Е|Ё|Є|Ж|З|И|І|Ї|Й|К|Л|М|Н|О|П|Р|С|Т|У|Ф|Х|Ц|Ч|Ш|Щ|Ы|Э|Ю|Я|Ą|Ć|Ę|Ł|Ń|Ó|Ś|Ź|Ż|Ä|Ö|Ü|À|Â|Æ|Ç|È|É|Ê|Ë|Î|Ï|Ô|Œ|Ù|Û|Á|Í|Ñ|Ú|Ã|Õ|Ì|Ò|¿|¡)/ }
-    function all(from, to, spk,  x) { for (x = from; x <= to; x++) if (k[turn[x]] != spk) return 0; return 1 }
+    function all(from, to, run,  x) { for (x = from; x <= to; x++) if (r[turn[x]] != run) return 0; return 1 }
     function flush() { if (text != "") print stamp(from), (who == "me" ? me : n <= 1 ? one : pre spk), stamp(last), text; text = "" }
-    BEGIN { while ((getline line < tf) > 0) { split(line, f, "\t"); m++; s[m] = f[1]; e[m] = f[2]; k[m] = f[3]; o[m] = f[4] } }
+    BEGIN { while ((getline line < tf) > 0) { split(line, f, "\t"); m++; s[m] = f[1]; e[m] = f[2]; k[m] = f[3]; o[m] = f[4]; q[m] = f[5]
+      # r: turns of one speaker with nobody between them, on this track or another, are one run
+      r[m] = r[m - 1] + (m == 1 || k[m] != k[m - 1] || q[m] - q[m - 1] > 1) } }
     { a[NR] = sec($1); mid = (sec($2) - a[NR]) / 2; mid = a[NR] + (mid < 0 ? 0 : mid > 0.5 ? 0.5 : mid); w[NR] = $3
       first[NR] = NR == 1 || w[NR - 1] ~ /([.?!]|…)$/
       c = 1; for (i = 2; i <= m && o[i] <= mid; i++) c = i; turn[NR] = c }
@@ -143,10 +145,10 @@ place() {
       for (j = 2; j <= NR; j++) if (turn[j] != turn[j - 1] && !first[j])
         for (d = 1; d <= 3; d++) {
           i = first[j - d] ? j - d : first[j + d] && !capital(w[j]) ? j + d : 0
-          # the words that move are of one speaker, and at least one word of that turn stays; the turns are the
+          # the words that move are of one run, and at least one word of it stays when they leave it; the turns are the
           # ones after earlier moves, so they never go back in time
-          stay = k[turn[j]] != k[turn[j - 1]]
-          if (i && abs(a[i] - a[j]) <= 1.5 && (i < j ? all(i - stay, j - 1, k[turn[j - 1]]) : all(j, i - 1 + stay, k[turn[j]]))) {
+          stay = r[turn[j]] != r[turn[j - 1]]
+          if (i && abs(a[i] - a[j]) <= 1.5 && (i < j ? all(i - stay, j - 1, r[turn[j - 1]]) : all(j, i - 1 + stay, r[turn[j]]))) {
             for (x = i; x < j; x++) turn[x] = turn[j]
             for (x = j; x < i; x++) turn[x] = turn[j - 1]
             break
@@ -154,8 +156,8 @@ place() {
         }
       for (j = 1; j <= NR; j++) {
         c = turn[j]; at = call(a[j], c)
-        if (first[j] || (m && k[c] != spk) || at - last > 1.5 || size >= (w[j - 1] ~ /,$/ ? 20 : 40)) {
-          flush(); from = at; spk = m ? k[c] : 1; size = 0
+        if (first[j] || (m && r[c] != run) || at - last > 1.5 || size >= (w[j - 1] ~ /,$/ ? 20 : 40)) {
+          flush(); from = at; spk = m ? k[c] : 1; run = r[c]; size = 0
         }
         text = text (text == "" ? "" : " ") w[j]; last = at; size++
       }
