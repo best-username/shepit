@@ -111,7 +111,7 @@ grep -q -- '--no-session-persistence .*auto-memory-off=1 ' "$FAKE_CLAUDE_IN.args
   || fail "claude leaves the call in ~/.claude/projects: $(cat "$FAKE_CLAUDE_IN.args")"
 grep -q -- '--effort high .*effort-env=high$' "$FAKE_CLAUDE_IN.args" \
   || fail "summary effort not pinned to high: $(cat "$FAKE_CLAUDE_IN.args")"
-grep -q 'whisper: ggml-large-v3-q5_0, language uk$' "$T/run1.log" || fail "the model and the language are not in the log"
+grep -q 'whisper: ggml-large-v3-turbo-q8_0, language uk$' "$T/run1.log" || fail "the model and the language are not in the log"
 head -1 "$N/summary.md" | grep -qx -- '---' || fail "summary.md lost its front matter"
 grep -q "done: $N" "$T/run1.log" || fail "no done line"
 
@@ -400,7 +400,8 @@ grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || 
 [ "$(cat "$T/snap.txt")" = "$(printf '%s\n' '[00:00:10] Speaker 1: Is it ready?' '[00:00:20] Speaker 2: Not yet, almost done.' '[00:00:21] Me: Fine.')" ] \
   || fail "phrases: $(cat "$T/snap.txt")"
 
-# 23b. Replies shorter than the snap keep their speakers: one before a sentence start, two in a row after one.
+# 23b. Replies shorter than the snap keep their speakers: one before a sentence start, two in a row after one,
+# one with a snap at both of its ends.
 (
   TAB="$(printf '\t')"; t() { printf '%s\n' "$2"; }
   eval "$(sed -n -e '/^place() {/,/^}/p' -e '/^lines() {/,/^}/p' "$HERE/process-call.sh")"
@@ -410,11 +411,22 @@ grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || 
   printf '%s\t%s\t%s\t%s\n' 10 10.3 1 0 11 11.3 2 0.6 12 12.3 1 1.2 13 14 3 1.8 > "$T/row.turns"
   printf '00:00:0%s\t00:00:0%s\t%s\n' 0.050 0.250 Ready. 0.650 0.850 Yes 1.250 1.450 okay 1.850 2.050 "let's" 2.200 2.400 begin. \
     | place "$T/row.wav" others 3 | lines > "$T/row.txt"
+  printf '%s\t%s\t%s\t%s\n' 10 11.2 1 0 11.5 12.7 2 1.2 13 14 1 2.4 > "$T/both.turns"
+  printf '00:00:0%s\t00:00:0%s\t%s\n' 0.000 0.200 So 0.300 0.500 this 0.600 0.800 is 1.250 1.400 right. 1.600 1.800 Yes \
+      2.000 2.200 sure 2.500 2.700 then 2.800 3.000 we 3.100 3.300 go. \
+    | place "$T/both.wav" others 2 | lines > "$T/both.txt"
 )
 [ "$(cat "$T/short.txt")" = "$(printf '%s\n' '[00:00:10] Speaker 1: Is it ready' '[00:00:12] Speaker 2: yes.' '[00:00:13] Speaker 1: Good.')" ] \
   || fail "short reply: $(cat "$T/short.txt")"
 [ "$(cat "$T/row.txt")" = "$(printf '%s\n' '[00:00:10] Speaker 1: Ready.' '[00:00:11] Speaker 2: Yes' '[00:00:12] Speaker 1: okay' "[00:00:13] Speaker 3: let's begin.")" ] \
   || fail "short replies in a row: $(cat "$T/row.txt")"
+[ "$(cut -d' ' -f2- "$T/both.txt")" = "$(printf '%s\n' 'Speaker 1: So this is right.' 'Speaker 2: Yes sure' 'Speaker 1: then we go.')" ] \
+  || fail "a reply snapped at both ends: $(cat "$T/both.txt")"
+
+# 23c. By hand with only large-v3 on the Mac (turbo deleted, install.sh does not bring it back): large-v3.
+mkdir -p "$T/large-only" && touch "$T/large-only/ggml-large-v3-q5_0.bin"
+m="$(unset CALLREC_MODEL; CALLREC_MODELS="$T/large-only"; eval "$(sed -n '/^MODEL=/,/^VAD_MODEL=/p' "$HERE/process-call.sh")"; echo "$MODEL")"
+[ "$m" = "$T/large-only/ggml-large-v3-q5_0.bin" ] || fail "only large-v3 on the Mac: $m"
 
 # 24. Installed with Homebrew: process-call.sh runs from a copy of its keg, so a `brew upgrade` that
 # deletes the old keg mid-run (here: Whisper deletes it) does not break the steps after it (the
@@ -432,7 +444,7 @@ TMPDIR="$T/brew-tmp" WHISPER_BIN="$T/upgrading-whisper" CALLREC_MODELS="$T/user-
   "$T/opt/shepit/libexec/process-call.sh" "$D" > "$T/run24.log" 2>&1 || { cat "$T/run24.log"; fail "homebrew run"; }
 [ ! -e "$KEG" ] || fail "homebrew: the fake upgrade did not delete the keg"
 ls -d "$CALLS_DIR"/2026-10-17-0600-sla-test-call >/dev/null 2>&1 || { cat "$T/run24.log"; fail "homebrew: no summary after the keg went"; }
-grep -q -- "$T/user-models/ggml-large-v3-q5_0.bin" "$T/whisper-args" || fail "homebrew: Whisper model not from CALLREC_MODELS"
+grep -q -- "$T/user-models/ggml-large-v3-turbo-q8_0.bin" "$T/whisper-args" || fail "homebrew: Whisper model not from CALLREC_MODELS"
 grep -q -- "$T/user-models/ggml-silero-v5.1.2.bin" "$T/whisper-args" || fail "homebrew: VAD model not from CALLREC_MODELS"
 [ -z "$(ls -A "$T/brew-tmp")" ] || fail "homebrew: pipeline copy left in TMPDIR: $(ls "$T/brew-tmp")"
 

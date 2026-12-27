@@ -194,7 +194,7 @@ func runSelftest() {
     settings.set("ggml-no-such-model.bin", forKey: "whisperModel")
     precondition(WhisperModel.selected(settings).file == WhisperModel.selected(nil).file)
     precondition(Settings.pipelineEnvironment([:], settings, apiKey: key)["CALLREC_MODEL"]?.hasSuffix("models/\(WhisperModel.selected(nil).file)") == true)
-    precondition(WhisperModel.all[0].file == "ggml-large-v3-q5_0.bin")  // the default, the same as install.sh and process-call.sh
+    precondition(WhisperModel.all[0].file == "ggml-large-v3-turbo-q8_0.bin")  // the default, the same as install.sh and process-call.sh
     let abc = base.appendingPathComponent("abc.txt")
     try! "abc".write(to: abc, atomically: true, encoding: .utf8)
     precondition(sha256(of: abc) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")

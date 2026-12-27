@@ -71,7 +71,7 @@ call --test
 ```
 
 `brew install` builds Shepit and LocalVQE and installs `whisper.cpp`, `uv` and `jq`. Homebrew cannot
-write into your home folder, so `shepit-setup` finishes the job: it downloads the models once (~1.1 GB,
+write into your home folder, so `shepit-setup` finishes the job: it downloads the models once (~900 MB,
 checked by sha256) into `~/Library/Application Support/Shepit/models`, puts the app into
 `~/Applications`, and, coming from a git install, takes its models over instead of downloading them
 again (the permissions carry over too: the same app id and place). Update with `brew upgrade shepit`:
@@ -87,7 +87,7 @@ call --test
 ```
 
 `install.sh` installs `whisper.cpp`, `uv`, `jq` and Python 3.12 with numpy, downloads the models
-(~1.1 GB, checked by sha256), builds LocalVQE and the app into `~/Applications`, and puts `call` into
+(~900 MB, checked by sha256), builds LocalVQE and the app into `~/Applications`, and puts `call` into
 `~/.local/bin`. A second run skips what is done. `call --test`: allow the microphone and system audio,
 repeat until `test: PASS`. If `call` is not found, add `~/.local/bin` to PATH (`install.sh` prints the
 line for `~/.zshrc` at the end) or run `~/.local/bin/call --test`. The glossary is not in git: copy
@@ -131,8 +131,8 @@ a recording: `build.sh` refuses.
 
 Menu → "Settings…" (⌘,) or `open -g callrec://settings`. Tabs: General (microphone, auto-recording,
 login item, folder, language), History (every call: open the summary or the transcript, process again
-what failed), Models (Whisper large-v3 by default, or large-v3 turbo: ~2.5 times faster, mishears more;
-downloads checked by sha256), Summary, Advanced (auto-stop after silence, hour limit, glossary), About
+what failed), Models (Whisper large-v3 turbo by default, or the full large-v3: ~2.5 times slower,
+downloaded when you turn it on; downloads checked by sha256), Summary, Advanced (auto-stop after silence, hour limit, glossary), About
 Shepit (version and updates in one button: `git pull` + `install.sh`, or with Homebrew `shepit-setup`). The main ones:
 
 - **Folder** for calls (`~/Calls` by default). Old calls stay where they were; `glossary.md` is

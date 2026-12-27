@@ -139,12 +139,12 @@ struct WhisperModel: Identifiable {
     var installed: Bool { FileManager.default.fileExists(atPath: path.path) }
 
     static let all = [
-        WhisperModel(file: "ggml-large-v3-q5_0.bin", name: "Whisper large-v3",
-                     detail: String(localized: "The full model: an hour of a call takes ~5 min. The default."), bytes: 1_081_140_203,
-                     sha256: "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1"),
         WhisperModel(file: "ggml-large-v3-turbo-q8_0.bin", name: "Whisper large-v3 turbo",
-                     detail: String(localized: "~2.5 times faster (an hour takes ~2 min), but mishears more."), bytes: 874_188_075,
+                     detail: String(localized: "Fast: an hour of a call takes ~2 min. The default."), bytes: 874_188_075,
                      sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1"),
+        WhisperModel(file: "ggml-large-v3-q5_0.bin", name: "Whisper large-v3",
+                     detail: String(localized: "The full model: ~2.5 times slower (an hour takes ~5 min), reads better on a trial."), bytes: 1_081_140_203,
+                     sha256: "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1"),
     ]
 
     /// The chosen model when its file is there, else the default, else the other one if only that is there.
@@ -815,22 +815,34 @@ private struct ModelsTab: View {
         return HStack {
             Image(systemName: inUse ? "largecircle.fill.circle" : "circle")
                 .foregroundStyle(model.installed ? Color.accentColor : .secondary)
-                .onTapGesture { if model.installed { selected = model.file } }
+                .onTapGesture { use(model) }
             VStack(alignment: .leading, spacing: 2) {
                 if inUse { Text("\(model.name) — in use") } else { Text(verbatim: model.name) }
                 Text(verbatim: "\(model.detail) \(size).").font(.caption).foregroundStyle(.secondary)
+                if model.installed {
+                    Label("Downloaded", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green)
+                } else if store.progress[model.file] == nil {
+                    Label("Not downloaded: Use downloads it", systemImage: "icloud.and.arrow.down").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Label("Downloading: calls use the other model until it is here", systemImage: "arrow.down.circle").font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer()
             if let p = store.progress[model.file] {
                 ProgressView(value: p).frame(width: 110)
                 Button("Cancel") { store.cancel(model) }
-            } else if !model.installed {
-                Button("Download") { store.download(model) }
             } else if !inUse {
-                Button("Use") { selected = model.file }
-                Button("Delete") { store.delete(model) }
+                Button("Use") { use(model) }
+                if model.installed { Button("Delete") { store.delete(model) } }
             }
         }
         .padding(.vertical, 2)
+    }
+
+    /// Turns a model on; one that is not on the Mac is downloaded first, and `WhisperModel.selected`
+    /// stays with the other one until the file is there.
+    private func use(_ model: WhisperModel) {
+        selected = model.file
+        if !model.installed && store.progress[model.file] == nil { store.download(model) }
     }
 }

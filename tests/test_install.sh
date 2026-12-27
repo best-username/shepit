@@ -57,6 +57,23 @@ no_claude || fail "no CLI: no Claude hint"
 ! grep -qE 'Codex (found|знайдено)' "$T/out" || fail "no CLI: Codex reported"
 grep -qE '~/.local/bin/call --test' "$T/out" || fail "no CLI: did not reach the last hint"
 
+# The Whisper model: a new Mac gets only turbo; with only large-v3 there, an update downloads none.
+# Here shasum passes only for a file that is there, and curl "downloads" it.
+cp "$T/bin/shasum" "$T/shasum.any"
+printf '#!/bin/sh\nread -r _ f; [ -f "$f" ]\n' > "$T/bin/shasum"
+printf '#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done; echo "$2" >> "%s/curl.files"; : > "$2"\n' "$T" > "$T/bin/curl"
+chmod +x "$T/bin/curl"
+run_install
+[ "$rc" = 0 ] || fail "new Mac: exit $rc"
+grep -q '/ggml-large-v3-turbo-q8_0.bin.part$' "$T/curl.files" || fail "new Mac: turbo not downloaded"
+! grep -q large-v3-q5 "$T/curl.files" || fail "new Mac: large-v3 downloaded too"
+rm "$R/models/ggml-large-v3-turbo-q8_0.bin" "$T/curl.files"; touch "$R/models/ggml-large-v3-q5_0.bin"
+run_install
+[ "$rc" = 0 ] || fail "update with large-v3: exit $rc"
+[ ! -e "$T/curl.files" ] || fail "update with large-v3: downloaded $(cat "$T/curl.files")"
+done_shown || fail "update with large-v3: Done not shown"
+rm "$T/bin/curl" "$R/models/ggml-large-v3-q5_0.bin"; mv "$T/shasum.any" "$T/bin/shasum"
+
 FAKE_BUILD_RC=1 run_install "$T/home/.local/bin/claude"
 [ "$rc" != 0 ] || fail "failed build: exit 0"
 ! done_shown || fail "failed build: Done shown"

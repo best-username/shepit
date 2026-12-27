@@ -11,7 +11,7 @@ Needs: Apple Silicon, macOS 15+, Homebrew, Xcode Command Line Tools (no Xcode ne
 
 | What | Command |
 |---|---|
-| First install, or anything changed | `./install.sh` (idempotent: brew `whisper.cpp uv jq`, Python 3.12 + numpy via uv, models with sha256, LocalVQE, app, `~/.local/bin/call`) |
+| First install, or anything changed | `./install.sh` (idempotent: brew `whisper.cpp uv jq`, Python 3.12 + numpy via uv, models with sha256 (turbo; large-v3 is downloaded by the app when it is turned on), LocalVQE, app, `~/.local/bin/call`) |
 | Install with Homebrew instead | `brew install best-username/tap/shepit && shepit-setup` (below: "Homebrew") |
 | Rebuild and relaunch the app only | `./build.sh` (refuses during a recording; `FORCE=1` overrides) |
 | Check permissions and both channels | `call --test` → must end in `test: PASS` |
