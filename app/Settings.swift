@@ -529,9 +529,9 @@ private func note(_ text: LocalizedStringKey) -> some View {
     Text(text).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
 }
 
-/// For a String that is already localized (String(localized:)); a literal takes the overload above.
-@_disfavoredOverload
-private func note(_ text: String) -> some View {
+/// For a String that is already localized (String(localized:)). Its own label: with two unlabelled
+/// overloads Swift took this one for literals too, and every note stayed in English.
+private func note(verbatim text: String) -> some View {
     Text(verbatim: text).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
 }
 
@@ -670,7 +670,7 @@ private struct SummaryTab: View {
             }
             if summary == "claude" {
                 Section("Claude Code") {
-                    note(Settings.cliPath("claude").map { String(localized: "Found: \($0)") }
+                    note(verbatim: Settings.cliPath("claude").map { String(localized: "Found: \($0)") }
                         ?? String(localized: "Claude Code not found: transcript only"))
                     Picker("Model", selection: $model) {
                         Text("Sonnet").tag("sonnet")
@@ -687,7 +687,7 @@ private struct SummaryTab: View {
             }
             if summary == "codex" {
                 Section("Codex") {
-                    note(Settings.cliPath("codex").map { String(localized: "Found: \($0). It must be signed in: codex login.") }
+                    note(verbatim: Settings.cliPath("codex").map { String(localized: "Found: \($0). It must be signed in: codex login.") }
                         ?? String(localized: "Codex not found: install the ChatGPT app or brew install codex. Transcript only until then."))
                     TextField("Model", text: $codexModel, prompt: Text("Codex default"))
                     note("Empty: the model from the Codex settings. High depth.")
@@ -699,7 +699,8 @@ private struct SummaryTab: View {
                     TextField("Model", text: $apiModel, prompt: Text("gpt-4.1-mini"))
                     // no @State: it is a macro, and Command Line Tools have no SwiftUI macro plugin
                     SecureField("Key", text: Binding(get: { Keychain.read() ?? "" }, set: { Keychain.save($0) }))
-                    note("OpenAI: https://api.openai.com/v1 · Claude: https://api.anthropic.com/v1 · Ollama: http://localhost:11434/v1 (no key). The key is kept in the Keychain.")
+                    // verbatim: SwiftUI reads a localized literal as Markdown and makes links of the addresses
+                    note(verbatim: String(localized: "OpenAI: https://api.openai.com/v1 · Claude: https://api.anthropic.com/v1 · Ollama: http://localhost:11434/v1 (no key). The key is kept in the Keychain."))
                 }
             }
         }
