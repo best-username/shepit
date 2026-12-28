@@ -335,6 +335,20 @@ func runSelftest() {
     quick.started()
     quick.stopped()
     precondition(!([(false, true)] + inCall).map { quick.feed(callAppOnMic: $0.0, callLoud: false, recording: false, pending: $0.1) }.contains(.start))
+    // Zoom let the mic go, a browser with unknown tabs holds it. Stopped by hand: its call is no start.
+    // Stopped by the 30 s of silence: that call is over, the browser's is a new one; a question declined
+    // after it still waits for a free mic.
+    for (silence, starts) in [(3, false), (30, true)] {
+        var zoom = CallWatch()
+        zoom.started()
+        _ = run(&zoom, 5, mic: true, recording: true)
+        precondition(run(&zoom, silence, mic: false, recording: true).contains(.stop) == starts)
+        zoom.stopped()
+        let after = ([(false, true)] + inCall).map { zoom.feed(callAppOnMic: $0.0, callLoud: false, recording: false, pending: $0.1) }
+        precondition(after.contains(.start) == starts)
+        zoom.stopped()
+        precondition(!run(&zoom, 10, mic: true, recording: false).contains(.start))
+    }
     // Not known: a check on its way, or the last one without an answer (the first one too). Known: an
     // answer, a browser turned off.
     let missed = tabCheck(after: nil, asked: checked, urls: nil), noCall = tabCheck(after: nil, asked: checked, urls: [])

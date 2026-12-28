@@ -458,7 +458,6 @@ struct CallWatch {
     private var holding = 0
     private var released = 0
     private var seenInRecording = false
-    private var ticked = false  // the mic was looked at during this recording
     private var waitForRelease = false
 
     enum Action: Equatable { case none, start, stop }
@@ -467,7 +466,6 @@ struct CallWatch {
         holding = callAppOnMic ? holding + 1 : 0
         if !callAppOnMic && !pending { waitForRelease = false }
         if recording {
-            ticked = true
             if callAppOnMic { seenInRecording = true }
             released = callAppOnMic || callLoud ? 0 : released + 1
             return seenInRecording && released >= Self.stopAfter ? .stop : .none
@@ -483,14 +481,15 @@ struct CallWatch {
     /// A new recording begins (by hand or automatically).
     mutating func started() {
         seenInRecording = false
-        ticked = false
         released = 0
     }
 
-    /// The recording ended; if the call app still holds the mic (or nobody looked yet), wait for it to let go.
+    /// The recording ended: wait for a free mic, which the next tick may see. Not after the auto-stop, that
+    /// call is over. Not by `holding`: it is of the recording's app only, another's tabs may be unknown.
     mutating func stopped() {
-        waitForRelease = holding > 0 || !ticked
+        waitForRelease = !(seenInRecording && released >= Self.stopAfter)
         holding = 0
+        released = 0  // a declined question comes here too, with no recording before it
     }
 }
 
