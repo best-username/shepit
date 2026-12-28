@@ -336,6 +336,8 @@ final class Updater: ObservableObject {
     static let brewUpgrade = "brew upgrade best-username/tap/shepit"
     /// The release found by an earlier check: a check that fails later must not hide it.
     private var release: String?
+    /// The formula request sent last: an older one that fails late must not drop its answer.
+    private var request = 0
     /// Why the last check failed, while `release` is still shown.
     @Published var checkError: String?
     /// The menu, the footer and About show an update: one to install, or one to get with brew.
@@ -358,7 +360,8 @@ final class Updater: ObservableObject {
             } else if !newer {
                 UserDefaults.standard.removeObject(forKey: "notifiedUpdate")
             }
-            if !newer { checkRelease() }
+            // no keg: uninstalled with brew, nothing to upgrade
+            if !newer, FileManager.default.fileExists(atPath: keg.path) { checkRelease() }
             return
         }
         state = .checking
@@ -380,16 +383,25 @@ final class Updater: ObservableObject {
         }
     }
 
+    /// Back from `brew upgrade` in Terminal: its build is there, so Update instead of the command.
+    func recheckKeg() {
+        guard case .released = state, let brew = Paths.homebrew,
+              Self.brewHasNewer(own: Bundle.main.executableURL, brew: brew.appendingPathComponent("Shepit.app/Contents/MacOS/Shepit")) else { return }
+        check()
+    }
+
     /// Homebrew does not upgrade by itself, and the app does not run brew (it would upgrade the
     /// dependencies too, and build for minutes): a newer version in the tap is only shown, with the command.
     private func checkRelease() {
         state = .checking
         let own = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        URLSession.shared.dataTask(with: Self.formula) { data, response, error in
+        request += 1
+        let mine = request
+        URLSession.shared.dataTask(with: URLRequest(url: Self.formula, timeoutInterval: 15)) { data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let version = status == 200 ? data.flatMap { Self.formulaVersion(String(decoding: $0, as: UTF8.self)) } : nil
             DispatchQueue.main.async {
-                guard self.state == .checking else { return }  // an update started meanwhile
+                guard self.state == .checking, mine == self.request else { return }  // an update or a newer check started meanwhile
                 guard let version else {
                     let why = error?.localizedDescription ?? Self.noVersion(status: status)
                     (self.state, self.checkError) = Self.afterFailure(String(localized: "could not check: \(why)"), release: self.release)

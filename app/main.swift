@@ -481,7 +481,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// The settings window can change what the menu shows.
-    func menuWillOpen(_ menu: NSMenu) { refresh() }
+    func menuWillOpen(_ menu: NSMenu) {
+        updater.recheckKeg()
+        refresh()
+    }
+
+    /// The settings window, back from Terminal.
+    func applicationDidBecomeActive(_ notification: Notification) { updater.recheckKeg() }
 
     private func refresh() {
         if updater.recording != (recorder != nil) { updater.recording = recorder != nil }

@@ -143,6 +143,9 @@ func runSelftest() {
     precondition(Updater.noVersion(status: 429) == "HTTP 429" && !Updater.noVersion(status: 200).contains("HTTP"))
     precondition(Updater.afterFailure("offline", release: "0.7") == (.released("0.7"), "offline"))
     precondition(Updater.afterFailure("offline", release: nil) == (.failed("offline"), nil))
+    let released = Updater()
+    released.state = .released("0.7")
+    precondition(released.hasNew)
     // An update is notified once per version on origin, not on every daily check.
     precondition(Updater.isNew(behind: 2, upstream: "abc", notified: nil))
     precondition(!Updater.isNew(behind: 2, upstream: "abc", notified: "abc"))
