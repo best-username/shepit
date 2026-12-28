@@ -60,8 +60,12 @@ fetch() {  # fetch <file> <url> <sha256>; a broken download resumes on the next 
   echo "$3  $M/$1.part" | shasum -a 256 -c --status || { rm -f "$M/$1.part"; echo "$1: checksum mismatch" >&2; exit 1; }
   mv "$M/$1.part" "$M/$1"
 }
-fetch ggml-large-v3-turbo-q8_0.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin \
-  317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1
+# The default model, unless only the other one is here (switched to it, turbo deleted): each model is
+# downloaded only when it is needed, large-v3 by the app when it is turned on.
+if [ -f "$M/ggml-large-v3-turbo-q8_0.bin" ] || [ ! -f "$M/ggml-large-v3-q5_0.bin" ]; then
+  fetch ggml-large-v3-turbo-q8_0.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin \
+    317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1
+fi
 fetch ggml-silero-v5.1.2.bin https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin \
   29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf
 

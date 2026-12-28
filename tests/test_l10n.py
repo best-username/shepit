@@ -14,7 +14,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Where a localized literal starts; the literal itself is read by literal_at, since an
 # interpolation can hold quotes of its own: "\(xs.joined(separator: "; ")) — …".
-CALLS = re.compile(r'\b(?:Text|Toggle|Button|Section|Picker|LabeledContent|TextField|SecureField|note|help)\(\s*"'
+CALLS = re.compile(r'\b(?:Text|Label|Toggle|Button|Section|Picker|LabeledContent|TextField|SecureField|note|help)\(\s*"'
                    r'|String\(localized:\s*"|\bopen\(call, "[^"]*", "')
 FORMAT = re.compile(r'%(?:@|lld|ld|d|lf|f)')
 # Names and codes, the same in every language.

@@ -86,7 +86,7 @@ make_call() {
 # 1. Full run on a folder without a user-given name.
 D="$(make_call 2026-10-15-1432)"
 printf '%s\nreq-1\n' "$D" > "$CALLS_DIR/.current"
-"$HERE/process-call.sh" "$D" > "$T/run1.log" 2>&1 || { cat "$T/run1.log"; fail "first run"; }
+CALLREC_MODELS="$T/no-models" "$HERE/process-call.sh" "$D" > "$T/run1.log" 2>&1 || { cat "$T/run1.log"; fail "first run"; }
 N="$D-sla-test-call"
 [ -d "$N" ] || fail "folder not renamed to the slug"
 [ "$(cat "$CALLS_DIR/.current")" = "$(printf '%s\nreq-1' "$N")" ] || fail ".current not updated: $(cat "$CALLS_DIR/.current")"
@@ -98,7 +98,7 @@ grep -q 'clean: echo' "$T/run1.log" || fail "no clean line"
 for f in raw16k.wav mix16k.wav .tmp; do [ ! -e "$N/$f" ] || fail "$f left behind"; done
 ! ls "$N"/*.part >/dev/null 2>&1 || fail ".part files left behind"
 [ "$(cat "$N/transcript.txt")" = "$(printf '%s\n' '[00:00:00] Інші: Вітаю, обговорюємо SLA.' '[00:00:01] Я: Я кажу. Так.' \
-  '[00:00:02] Інші: Другий рядок.' '[00:00:09] Інші: Пізніше. (Я: Угу.) Ще.')" ] || fail "transcript: $(cat "$N/transcript.txt")"
+  '[00:00:02] Інші: Другий рядок.' '[00:00:09] Інші: Пізніше.' '[00:00:09] Я: Угу.' '[00:00:09] Інші: Ще.')" ] || fail "transcript: $(cat "$N/transcript.txt")"
 for f in me16k.wav others16k.wav; do [ ! -e "$N/$f" ] || fail "$f left behind"; done
 head -1 "$N/transcript-raw.txt" | grep -q 'Інші: Привіт, обговорюємо' || fail "Whisper's transcript not kept as transcript-raw.txt"
 grep -q 'Вітаю, обговорюємо' "$FAKE_CLAUDE_IN" || fail "summary did not get the fixed transcript"
@@ -111,6 +111,7 @@ grep -q -- '--no-session-persistence .*auto-memory-off=1 ' "$FAKE_CLAUDE_IN.args
   || fail "claude leaves the call in ~/.claude/projects: $(cat "$FAKE_CLAUDE_IN.args")"
 grep -q -- '--effort high .*effort-env=high$' "$FAKE_CLAUDE_IN.args" \
   || fail "summary effort not pinned to high: $(cat "$FAKE_CLAUDE_IN.args")"
+grep -q 'whisper: ggml-large-v3-turbo-q8_0, language uk$' "$T/run1.log" || fail "the model and the language are not in the log"
 head -1 "$N/summary.md" | grep -qx -- '---' || fail "summary.md lost its front matter"
 grep -q "done: $N" "$T/run1.log" || fail "no done line"
 
@@ -353,6 +354,7 @@ fi
 echo "$lang $(basename "${files[0]}")" >> "$FAKE_TRACKS"
 turns="${files[0]%.wav}.turns"
 [ -f "$turns" ] || exit 0
+cut -f5 "$turns" >> "$FAKE_TRACKS.numbers"
 awk -F '\t' '{ t = $4 + 0.2; printf "[%02d:%02d:%06.3f --> 00:00:00.000]   w%s\n", int(t / 3600), int(t / 60) % 60, t - int(t / 60) * 60, $3 }' "$turns"
 EOF2
 chmod +x "$T/diar-whisper"
@@ -377,12 +379,101 @@ FAKE_TRACKS="$T/tracks" WHISPER_BIN="$T/diar-whisper" CALLREC_DIARIZE=on CALLREC
   "$HERE/process-call.sh" "$D" > "$T/run23.log" 2>&1 || { cat "$T/run23.log"; fail "diarization run"; }
 grep -q 'transcript: 2 speaker(s) among the others; languages: en' "$T/run23.log" || { cat "$T/run23.log"; fail "diarization: speakers"; }
 [ "$(sort "$T/tracks")" = "en others-en.wav" ] || fail "diarization: tracks $(cat "$T/tracks")"
+[ "$(tr '\n' ' ' < "$T/tracks.numbers")" = "0 1 2 3 " ] || fail "diarization: turn numbers $(cat "$T/tracks.numbers")"
 # the voices alternate: w1, w2, w1, w2, each at its own turn's call time (the first after 1 s of silence)
 [ "$(sed -E 's/^\[[0-9:]+\] //' "$D/transcript.txt" | tr '\n' ' ')" = "Співрозмовник 1: w1 Співрозмовник 2: w2 Співрозмовник 1: w1 Співрозмовник 2: w2 " ] \
   || fail "diarization: transcript $(cat "$D/transcript.txt")"
 grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || fail "diarization: call times $(cat "$D/transcript.txt")"
 [ ! -e "$D/.tmp" ] || fail "diarization: .tmp left behind"
 ! ls "$D"/*.wav >/dev/null 2>&1 || fail "diarization: wav files left behind"
+
+# 23a. Whisper stamps the first words of a turn a little early, inside the turn before: they go with
+# their sentence, not on the end of the other speaker's line. A reply inside a sentence of the other
+# channel does not cut that sentence.
+(
+  TAB="$(printf '\t')"; t() { printf '%s\n' "$2"; }
+  eval "$(sed -n -e '/^place() {/,/^}/p' -e '/^lines() {/,/^}/p' "$HERE/process-call.sh")"
+  printf '%s\t%s\t%s\t%s\n' 10.0 13.0 1 0.0 20.0 23.0 2 3.3 > "$T/snap.turns"
+  { printf '00:00:0%s\t00:00:0%s\t%s\n' 0.100 0.500 Is 0.500 1.000 it 1.000 1.500 ready? 2.500 2.700 Not 2.700 2.900 yet, \
+      3.400 3.800 almost 3.800 4.200 done. | place "$T/snap.wav" others 2
+    printf '00:00:%s\t00:00:%s\t%s\n' 20.300 20.400 Fine. | place "$T/none.wav" me 2; } \
+    | LC_ALL=C sort -s -t "$TAB" -k1,1 | lines > "$T/snap.txt"
+)
+[ "$(cat "$T/snap.txt")" = "$(printf '%s\n' '[00:00:10] Speaker 1: Is it ready?' '[00:00:20] Speaker 2: Not yet, almost done.' '[00:00:20] Me: Fine.')" ] \
+  || fail "phrases: $(cat "$T/snap.txt")"
+
+# 23b. Replies shorter than the snap keep their speakers: one before a sentence start, two in a row after one,
+# one with a snap at both of its ends.
+(
+  TAB="$(printf '\t')"; t() { printf '%s\n' "$2"; }
+  eval "$(sed -n -e '/^place() {/,/^}/p' -e '/^lines() {/,/^}/p' "$HERE/process-call.sh")"
+  printf '%s\t%s\t%s\t%s\n' 10.0 12.0 1 0.0 12.0 12.6 2 2.0 13.0 15.0 1 2.6 > "$T/short.turns"
+  printf '00:00:0%s\t00:00:0%s\t%s\n' 0.100 0.500 Is 0.500 1.000 it 1.000 1.900 ready 2.050 2.500 yes. 2.700 3.000 Good. \
+    | place "$T/short.wav" others 2 | lines > "$T/short.txt"
+  printf '%s\t%s\t%s\t%s\n' 10 10.3 1 0 11 11.3 2 0.6 12 12.3 1 1.2 13 14 3 1.8 > "$T/row.turns"
+  printf '00:00:0%s\t00:00:0%s\t%s\n' 0.050 0.250 Ready. 0.650 0.850 Yes 1.250 1.450 okay 1.850 2.050 "let's" 2.200 2.400 begin. \
+    | place "$T/row.wav" others 3 | lines > "$T/row.txt"
+  printf '%s\t%s\t%s\t%s\n' 10 11.2 1 0 11.5 12.7 2 1.2 13 14 1 2.4 > "$T/both.turns"
+  printf '00:00:0%s\t00:00:0%s\t%s\n' 0.000 0.200 So 0.300 0.500 this 0.600 0.800 is 1.250 1.400 right. 1.600 1.800 Yes \
+      2.000 2.200 sure 2.500 2.700 then 2.800 3.000 we 3.100 3.300 go. \
+    | place "$T/both.wav" others 2 | lines > "$T/both.txt"
+)
+[ "$(cat "$T/short.txt")" = "$(printf '%s\n' '[00:00:10] Speaker 1: Is it ready' '[00:00:12] Speaker 2: yes.' '[00:00:13] Speaker 1: Good.')" ] \
+  || fail "short reply: $(cat "$T/short.txt")"
+[ "$(cat "$T/row.txt")" = "$(printf '%s\n' '[00:00:10] Speaker 1: Ready.' '[00:00:11] Speaker 2: Yes' '[00:00:12] Speaker 1: okay' "[00:00:13] Speaker 3: let's begin.")" ] \
+  || fail "short replies in a row: $(cat "$T/row.txt")"
+[ "$(cut -d' ' -f2- "$T/both.txt")" = "$(printf '%s\n' 'Speaker 1: So this is right.' 'Speaker 2: Yes sure' 'Speaker 1: then we go.')" ] \
+  || fail "a reply snapped at both ends: $(cat "$T/both.txt")"
+
+# 23c. A phrase with no sentence end is cut (at a comma past 20 words, else at 40), so a reply inside it
+# is not shown minutes later. A turn that starts with a capital letter keeps its first word after a
+# sentence that was cut off. Snaps one after another keep the order of the words. A turn on another
+# language's track (the fifth column skips a number) ends a phrase, and the same speaker's words do not
+# jump over it; words that overlap keep their order.
+# A word stretched over the silence after it stays with its speaker.
+(
+  TAB="$(printf '\t')"; t() { printf '%s\n' "$2"; }
+  eval "$(sed -n -e '/^place() {/,/^}/p' -e '/^lines() {/,/^}/p' "$HERE/process-call.sh")"
+  words() { awk -v comma="$1" 'BEGIN { for (i = 0; i < 100; i++) printf "00:%02d:%06.3f\t00:%02d:%06.3f\tw%d%s\n", i / 120, (i / 2) % 60, i / 120, (i / 2) % 60 + 0.4, i, (i == comma ? "," : "") }'; }
+  for comma in 24 none; do
+    { words $comma | place "$T/none.wav" others 1
+      printf '00:00:%s\t00:00:%s\t%s\n' 02.100 02.300 Yes. | place "$T/none.wav" me 1; } \
+      | LC_ALL=C sort -s -t "$TAB" -k1,1 | lines | awk '{ printf "%s%d ", $2, NF - 2 }'; echo
+  done > "$T/long.txt"
+  printf '%s\t%s\t%s\t%s\n' 10 11 1 0 12 14 2 1.3 > "$T/cut.turns"
+  for no in No. Ні. Świetnie. Évidemment.; do
+    printf '00:00:0%s\t00:00:0%s\t%s\n' 0.100 0.300 and 0.400 0.600 then 0.700 0.900 we 1.350 1.600 $no 1.800 2.000 That \
+        2.100 2.300 is 2.400 2.700 wrong. | place "$T/cut.wav" others 2 | lines
+  done > "$T/cut.txt"
+  printf '%s\t%s\t%s\t%s\n' 10 10.3 1 0 20 20.3 2 0.6 30 30.3 2 1.2 40 40.3 2 1.8 50 50.3 2 2.4 60 60.3 3 3 > "$T/order.turns"
+  printf '00:00:0%s\t00:00:0%s\t%s\n' 0.050 0.150 Start 0.650 0.750 Well 1.480 1.580 we 1.850 1.950 agree. 2.450 2.550 Okay. 2.900 3.100 Done. \
+    | place "$T/order.wav" others 3 | LC_ALL=C sort -s -t "$TAB" -k1,1 | lines | cut -d' ' -f4- | tr '\n' ' ' > "$T/order.txt"
+  printf '%s\t%s\t%s\t%s\t%s\n' 10 10.4 1 0 0 11.2 11.6 1 0.7 2 > "$T/uk.turns"
+  printf '%s\t%s\t%s\t%s\t%s\n' 10.6 11 2 0 1 > "$T/en.turns"
+  for uk in '0.050 0.250 Почнемо' '0.050 0.150 Готово. 0.350 0.390 Почнемо' '0.300 1.200 Ви 0.350 0.450 готові' '0.020 0.090 Ми 0.100 0.190 маємо 0.200 0.290 почати 0.300 0.390 зараз'; do
+    { printf '00:00:0%s\t00:00:0%s\t%s\n' $uk 0.750 0.950 далі. | place "$T/uk.wav" others 2
+      printf '00:00:0%s\t00:00:0%s\t%s\n' 0.050 0.250 Yes. | place "$T/en.wav" others 2; } \
+      | LC_ALL=C sort -s -t "$TAB" -k1,1 | lines | tr '\n' ' '; echo
+  done > "$T/languages.txt"
+  printf '%s\t%s\t%s\t%s\n' 10 12 1 0 13 15 2 2.3 > "$T/stretched.turns"
+  printf '00:00:0%s\t00:00:0%s\t%s\n' 0.100 0.400 are 0.500 0.900 you 1.500 3.700 ready 2.500 2.700 yes 2.800 3.000 sure. \
+    | place "$T/stretched.wav" others 2 | lines | cut -d' ' -f2- > "$T/stretched.txt"
+)
+[ "$(cat "$T/long.txt")" = "$(printf '%s\n' 'Others:25 Me:1 Others:40 Others:35 ' 'Others:40 Me:1 Others:40 Others:20 ')" ] \
+  || fail "a phrase without a sentence end: $(cat "$T/long.txt")"
+[ "$(cut -d' ' -f2- "$T/cut.txt")" = "$(printf '%s\n' 'Speaker 1: and then we' 'Speaker 2: No. That is wrong.' 'Speaker 1: and then we' 'Speaker 2: Ні. That is wrong.' \
+    'Speaker 1: and then we' 'Speaker 2: Świetnie. That is wrong.' 'Speaker 1: and then we' 'Speaker 2: Évidemment. That is wrong.')" ] \
+  || fail "a reply to a cut-off sentence: $(cat "$T/cut.txt")"
+[ "$(cat "$T/order.txt")" = "Start Well we agree. Okay. Done. " ] || fail "word order after two snaps: $(cat "$T/order.txt")"
+[ "$(cat "$T/languages.txt")" = "$(printf '[00:00:10] Speaker 1: %s [00:00:10] Speaker 2: Yes. [00:00:11] Speaker 1: далі. \n' \
+    'Почнемо' 'Готово. Почнемо' 'Ви готові' 'Ми маємо почати зараз')" ] \
+  || fail "a turn in another language: $(cat "$T/languages.txt")"
+[ "$(cat "$T/stretched.txt")" = "$(printf '%s\n' 'Speaker 1: are you ready' 'Speaker 2: yes sure.')" ] || fail "a stretched word: $(cat "$T/stretched.txt")"
+
+# 23d. By hand with only large-v3 on the Mac (turbo deleted, install.sh does not bring it back): large-v3.
+mkdir -p "$T/large-only" && touch "$T/large-only/ggml-large-v3-q5_0.bin"
+m="$(unset CALLREC_MODEL; CALLREC_MODELS="$T/large-only"; eval "$(sed -n '/^MODEL=/,/^VAD_MODEL=/p' "$HERE/process-call.sh")"; echo "$MODEL")"
+[ "$m" = "$T/large-only/ggml-large-v3-q5_0.bin" ] || fail "only large-v3 on the Mac: $m"
 
 # 24. Installed with Homebrew: process-call.sh runs from a copy of its keg, so a `brew upgrade` that
 # deletes the old keg mid-run (here: Whisper deletes it) does not break the steps after it (the

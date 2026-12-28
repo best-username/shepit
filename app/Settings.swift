@@ -140,28 +140,46 @@ struct WhisperModel: Identifiable {
 
     static let all = [
         WhisperModel(file: "ggml-large-v3-turbo-q8_0.bin", name: "Whisper large-v3 turbo",
-                     detail: String(localized: "Fast: an hour of a call takes ~1.5 min. The default."), bytes: 874_188_075,
+                     detail: String(localized: "Fast: an hour of a call takes ~2 min. The default."), bytes: 874_188_075,
                      sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1"),
         WhisperModel(file: "ggml-large-v3-q5_0.bin", name: "Whisper large-v3",
-                     detail: String(localized: "The full model: ~2.5 times slower (an hour takes ~4 min), fuller in places on a trial."), bytes: 1_081_140_203,
+                     detail: String(localized: "The full model: ~2.5 times slower (an hour takes ~5 min), the text read better in a test."), bytes: 1_081_140_203,
                      sha256: "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1"),
     ]
 
-    /// The chosen model when its file is there, else the default.
+    /// The chosen model when its file is there, else the default, else the other one if only that is there.
     static func selected(_ defaults: UserDefaults = .standard) -> WhisperModel {
-        all.first { $0.file == defaults.string(forKey: "whisperModel") && $0.installed } ?? all[0]
+        selected(defaults.string(forKey: "whisperModel"))
+    }
+
+    /// Views pass their @AppStorage value: SwiftUI redraws a view only for a setting its body reads.
+    static func selected(_ file: String?, installed: (WhisperModel) -> Bool = \.installed) -> WhisperModel {
+        all.first { $0.file == file && installed($0) } ?? all.first(where: installed) ?? all[0]
     }
 }
 
-/// Downloads a model into models/<file>.part, checks its SHA-256 and only then renames it.
+/// Downloads a model into models/<file>.part, checks its SHA-256, only then renames it and turns it on:
+/// a download that fails, or that the app's quit ends, leaves the setting at the model in use.
 final class ModelStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published var progress: [String: Double] = [:]
     @Published var error: String?
     @Published var revision = 0  // bumped when a file appears or goes, so the list redraws
     private lazy var session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
     private var tasks: [Int: WhisperModel] = [:]
+    private var wanted: String?  // the file to turn on when it is here
 
-    func download(_ model: WhisperModel) {
+    /// Turns a model on, downloading it first when it is not on the Mac; a download of another one stops.
+    func use(_ model: WhisperModel) {
+        WhisperModel.all.filter { $0.file != model.file && progress[$0.file] != nil }.forEach(cancel)
+        if model.installed {
+            UserDefaults.standard.set(model.file, forKey: "whisperModel")
+        } else {
+            wanted = model.file
+            if progress[model.file] == nil { download(model) }
+        }
+    }
+
+    private func download(_ model: WhisperModel) {
         error = nil
         progress[model.file] = 0
         let task = session.downloadTask(with: model.url)
@@ -170,6 +188,7 @@ final class ModelStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func cancel(_ model: WhisperModel) {
+        if wanted == model.file { wanted = nil }  // also when only the checksum is left
         session.getAllTasks { all in
             all.filter { self.tasks[$0.taskIdentifier]?.file == model.file }.forEach { $0.cancel() }
         }
@@ -201,14 +220,25 @@ final class ModelStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
         }
         DispatchQueue.global(qos: .utility).async {
             let ok = sha256(of: part) == model.sha256
-            if ok { try? FileManager.default.moveItem(at: part, to: model.path) } else { try? FileManager.default.removeItem(at: part) }
-            DispatchQueue.main.async { self.finish(model, ok ? nil : String(localized: "checksum mismatch, the file is deleted")) }
+            DispatchQueue.main.async {
+                var failure = ok ? nil : String(localized: "checksum mismatch, the file is deleted")
+                if ok && self.wanted == model.file {  // else cancelled meanwhile: not kept
+                    do {
+                        try FileManager.default.moveItem(at: part, to: model.path)
+                        UserDefaults.standard.set(model.file, forKey: "whisperModel")
+                    } catch { failure = String(localized: "could not save: \(error.localizedDescription)") }
+                }
+                try? FileManager.default.removeItem(at: part)  // still there unless it became the model
+                self.finish(model, failure)
+            }
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, let model = tasks[task.taskIdentifier] else { return }
-        finish(model, (error as NSError).code == NSURLErrorCancelled ? nil : error.localizedDescription)
+        let cancelled = (error as NSError).code == NSURLErrorCancelled
+        finish(model, cancelled ? nil : error.localizedDescription)
+        if cancelled && wanted == model.file { download(model) }  // turned on again before the cancel came through
     }
 
     private func finish(_ model: WhisperModel, _ failure: String?) {
@@ -480,7 +510,7 @@ struct SettingsView: View {
             Divider()
             HStack {
                 Circle().fill(.green).frame(width: 7, height: 7)
-                Button(WhisperModel.selected().name) { tab = "models" }.buttonStyle(.plain)
+                Button(WhisperModel.selected(whisperModel).name) { tab = "models" }.buttonStyle(.plain)
                 Spacer()
                 if case .available = updater.state {
                     Button("Update available") { tab = "about" }.buttonStyle(.link).foregroundStyle(.pink)
@@ -805,25 +835,30 @@ private struct ModelsTab: View {
     }
 
     private func row(_ model: WhisperModel) -> some View {
-        let inUse = WhisperModel.selected().file == model.file
+        let inUse = WhisperModel.selected(selected).file == model.file
         let size = ByteCountFormatter.string(fromByteCount: model.bytes, countStyle: .file)
         return HStack {
             Image(systemName: inUse ? "largecircle.fill.circle" : "circle")
                 .foregroundStyle(model.installed ? Color.accentColor : .secondary)
-                .onTapGesture { if model.installed { selected = model.file } }
+                .onTapGesture { store.use(model) }
             VStack(alignment: .leading, spacing: 2) {
                 if inUse { Text("\(model.name) — in use") } else { Text(verbatim: model.name) }
                 Text(verbatim: "\(model.detail) \(size).").font(.caption).foregroundStyle(.secondary)
+                if model.installed {
+                    Label("Downloaded", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green)
+                } else if store.progress[model.file] == nil {
+                    Label("Not downloaded: it downloads when you turn it on", systemImage: "icloud.and.arrow.down").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Label("Downloading: it turns on when it is here", systemImage: "arrow.down.circle").font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer()
             if let p = store.progress[model.file] {
                 ProgressView(value: p).frame(width: 110)
                 Button("Cancel") { store.cancel(model) }
-            } else if !model.installed {
-                Button("Download") { store.download(model) }
-            } else if !inUse {
-                Button("Use") { selected = model.file }
-                Button("Delete") { store.delete(model) }
+            } else if !inUse || !model.installed {
+                Button("Use") { store.use(model) }
+                if model.installed { Button("Delete") { store.delete(model) } }
             }
         }
         .padding(.vertical, 2)
