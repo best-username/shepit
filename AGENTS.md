@@ -11,7 +11,7 @@ Needs: Apple Silicon, macOS 15+, Homebrew, Xcode Command Line Tools (no Xcode ne
 
 | What | Command |
 |---|---|
-| First install, or anything changed | `./install.sh` (idempotent: brew `whisper.cpp uv jq`, Python 3.12 + numpy via uv, models with sha256, LocalVQE, app, `~/.local/bin/call`) |
+| First install, or anything changed | `./install.sh` (idempotent: brew `whisper.cpp uv jq`, Python 3.12 + numpy via uv, models with sha256 (turbo; the app downloads large-v3 when it is turned on), LocalVQE, app, `~/.local/bin/call`) |
 | Install with Homebrew instead | `brew install best-username/tap/shepit && shepit-setup` (below: "Homebrew") |
 | Rebuild and relaunch the app only | `./build.sh` (refuses during a recording; `FORCE=1` overrides) |
 | Check permissions and both channels | `call --test` → must end in `test: PASS` |
@@ -60,7 +60,7 @@ A new behaviour gets a scenario in `tests/test_pipeline.sh` (shell) or a check i
 | `call` | CLI front: sends `callrec://` URLs, waits for `<calls>/.current`, tails the call's `log.txt` |
 | `process-call.sh` | the pipeline (below) |
 | `merge.py`, `clean.py` | segment merge to stereo; echo cancel (LocalVQE) and levelling |
-| `diarize.py` | sherpa-onnx diarization of a channel + Whisper `-dl` language per turn (settled per speaker: short or unsure guesses take the speaker's main language) → one speech-only track per language with a `.turns` file (call start, end, speaker, offset in the track) |
+| `diarize.py` | sherpa-onnx diarization of a channel + Whisper `-dl` language per turn (settled per speaker: short or unsure guesses take the speaker's main language) → one speech-only track per language with a `.turns` file (call start, end, speaker, offset in the track, number in the channel) |
 | `localvqe.sh`, `localvqe.patch` | build LocalVQE at a pinned commit into `models/` |
 | `fix-prompt.md` | system prompt of the transcript fix (step `fix`) |
 | `summary-prompt.md` | system prompt of the summary, English (front matter with `slug`); `process-call.sh` appends the summary language |
@@ -77,9 +77,12 @@ time into `[hh:mm:ss] Я/Інші: …`, `Me/Others` with an English UI; with `C
 voices (1.0 threshold, clusters under 15 s or 1.5% of the speech merged into the nearest voice;
 `<folder>/speakers` or `CALLREC_SPEAKERS`, people incl. me, forces it for a redo) — and, when the
 language is auto, the mic into turns, with Whisper's language per turn; Whisper runs once per
-language track (speech only), word times mapped back to call time and speaker through `.turns`,
-labels `Співрозмовник N` / `Speaker N` (`Інші` with one voice); a failed `diarize.py` gives one
-track per channel) → `fix` (the summary writer with
+language track (speech only), words mapped back to call time and speaker through `.turns` (a change
+of turn snaps to a near sentence start) and glued into phrases per track (up to a sentence end, a new
+speaker, a turn on another language's track or a 1.5 s pause; without a full stop, to a comma past 20 words or to 40 words); phrases
+sorted by time make lines, so one channel never cuts a phrase of the other: a new line on a new
+speaker, a pause over 3 s, or for the phrase after 40 words; labels `Співрозмовник N` / `Speaker N`
+(`Інші` with one voice); a failed `diarize.py` gives one track per channel) → `fix` (the summary writer with
 `fix-prompt.md` and the whole glossary corrects misheard names and terms; Whisper's text stays as
 `transcript-raw.txt`; a fix that changes the line count, a time or a speaker, or drops over 10% of
 the words is thrown away with a `warning: fix:` line; a failed fix is not fatal; skipped once

@@ -132,8 +132,8 @@ a recording: `build.sh` refuses.
 
 Menu → "Settings…" (⌘,) or `open -g callrec://settings`. Tabs: General (microphone, auto-recording,
 login item, folder, language), History (every call: open the summary or the transcript, process again
-what failed), Models (Whisper large-v3 turbo by default, or the full large-v3: ~2.5 times slower;
-downloads checked by sha256), Summary, Advanced (auto-stop after silence, hour limit, glossary), About
+what failed), Models (Whisper large-v3 turbo by default, or the full large-v3: ~2.5 times slower,
+downloaded when you turn it on; downloads checked by sha256), Summary, Advanced (auto-stop after silence, hour limit, glossary), About
 Shepit (version and updates in one button: `git pull` + `install.sh`, or with Homebrew `shepit-setup`). The main ones:
 
 - **Folder** for calls (`~/Calls` by default). Old calls stay where they were; `glossary.md` is
