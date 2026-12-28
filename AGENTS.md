@@ -11,7 +11,8 @@ Needs: Apple Silicon, macOS 15+, Homebrew, Xcode Command Line Tools (no Xcode ne
 
 | What | Command |
 |---|---|
-| First install, or anything changed | `./install.sh` (idempotent: brew `whisper.cpp uv jq`, Python 3.12 + numpy via uv, models with sha256, LocalVQE, app, `~/.local/bin/call`) |
+| First install, or anything changed | `./install.sh` (idempotent: brew `whisper.cpp uv jq`, Python 3.12 + numpy via uv, models with sha256 (turbo; the app downloads large-v3 when it is turned on), LocalVQE, app, `~/.local/bin/call`) |
+| Install with Homebrew instead | `brew install best-username/tap/shepit && shepit-setup` (below: "Homebrew") |
 | Rebuild and relaunch the app only | `./build.sh` (refuses during a recording; `FORCE=1` overrides) |
 | Check permissions and both channels | `call --test` → must end in `test: PASS` |
 | Record by hand | `call [name]`, Ctrl+C stops; the processing log follows |
@@ -26,7 +27,8 @@ recording. A recording is in progress when `<calls>/<folder>/status` changed in 
 ```
 tests/test_pipeline.sh     # ~3 min; process-call.sh end to end with fake whisper/claude/curl
 tests/test_call.sh         # the `call` script against a fake app
-tests/test_install.sh      # how install.sh ends: no CLI is not an error, a failed step is
+tests/test_install.sh      # how install.sh ends (no CLI is not an error, a failed step is) and shepit-setup
+tests/test_homebrew.sh     # by hand, ~5 min: the formula with real Homebrew (install, upgrade, uninstall, reinstall)
 python3 tests/test_l10n.py   # every UI string has a Ukrainian translation, none is stale
 uv run --no-project --python 3.12 --with numpy python merge.py --selftest
 uv run --no-project --python 3.12 --with numpy python clean.py --selftest
@@ -52,12 +54,13 @@ A new behaviour gets a scenario in `tests/test_pipeline.sh` (shell) or a check i
 | `app/Selftest.swift` | `Shepit --selftest` |
 | `app/Info.plist` | bundle name Shepit, usage strings (mic, system audio, Apple Events), localizations en + uk |
 | `app/uk.lproj/`, `app/en.lproj/` | UI translations; `build.sh` copies them into the bundle |
-| `build.sh` | `swiftc` → ad-hoc codesign → `~/Applications/Shepit.app`, writes repo path + commit into Info.plist |
-| `install.sh` | one-step setup on a new Mac; also what the in-app updater runs after `git pull --ff-only`; its numbered steps (`== 3/8 …`) are the updater's progress bar |
+| `build.sh` | `swiftc` → ad-hoc codesign → `~/Applications/Shepit.app`, writes repo path + commit into Info.plist; `--bundle DIR` only builds (the formula), `--install APP` only installs (`shepit-setup`) |
+| `install.sh` | one-step setup on a new Mac; also what the in-app updater runs after `git pull --ff-only`; with `SHEPIT_HOMEBREW` set it is Homebrew's `shepit-setup`; its numbered steps (`== 3/8 …`) are the updater's progress bar in both modes |
+| `homebrew/shepit.rb` | the Homebrew formula; a release tag copies it into `best-username/homebrew-tap` (`.github/workflows/homebrew.yml`) |
 | `call` | CLI front: sends `callrec://` URLs, waits for `<calls>/.current`, tails the call's `log.txt` |
 | `process-call.sh` | the pipeline (below) |
 | `merge.py`, `clean.py` | segment merge to stereo; echo cancel (LocalVQE) and levelling |
-| `diarize.py` | sherpa-onnx diarization of a channel + Whisper `-dl` language per turn (settled per speaker: short or unsure guesses take the speaker's main language) → one speech-only track per language with a `.turns` file (call start, end, speaker, offset in the track) |
+| `diarize.py` | sherpa-onnx diarization of a channel + Whisper `-dl` language per turn (settled per speaker: short or unsure guesses take the speaker's main language) → one speech-only track per language with a `.turns` file (call start, end, speaker, offset in the track, number in the channel) |
 | `localvqe.sh`, `localvqe.patch` | build LocalVQE at a pinned commit into `models/` |
 | `fix-prompt.md` | system prompt of the transcript fix (step `fix`) |
 | `summary-prompt.md` | system prompt of the summary, English (front matter with `slug`); `process-call.sh` appends the summary language |
@@ -74,9 +77,12 @@ time into `[hh:mm:ss] Я/Інші: …`, `Me/Others` with an English UI; with `C
 voices (1.0 threshold, clusters under 15 s or 1.5% of the speech merged into the nearest voice;
 `<folder>/speakers` or `CALLREC_SPEAKERS`, people incl. me, forces it for a redo) — and, when the
 language is auto, the mic into turns, with Whisper's language per turn; Whisper runs once per
-language track (speech only), word times mapped back to call time and speaker through `.turns`,
-labels `Співрозмовник N` / `Speaker N` (`Інші` with one voice); a failed `diarize.py` gives one
-track per channel) → `fix` (the summary writer with
+language track (speech only), words mapped back to call time and speaker through `.turns` (a change
+of turn snaps to a near sentence start) and glued into phrases per track (up to a sentence end, a new
+speaker, a turn on another language's track or a 1.5 s pause; without a full stop, to a comma past 20 words or to 40 words); phrases
+sorted by time make lines, so one channel never cuts a phrase of the other: a new line on a new
+speaker, a pause over 3 s, or for the phrase after 40 words; labels `Співрозмовник N` / `Speaker N`
+(`Інші` with one voice); a failed `diarize.py` gives one track per channel) → `fix` (the summary writer with
 `fix-prompt.md` and the whole glossary corrects misheard names and terms; Whisper's text stays as
 `transcript-raw.txt`; a fix that changes the line count, a time or a speaker, or drops over 10% of
 the words is thrown away with a `warning: fix:` line; a failed fix is not fatal; skipped once
@@ -85,7 +91,8 @@ A failure logs `error: <step>` (the History tab shows it as failed) and notifies
 removes half-written files.
 
 Environment (the app sets it from its settings; by hand the defaults apply):
-`CALLS_DIR` (~/Calls), `CALLREC_LANG` (a Whisper code or auto; the app's default is auto, not the
+`CALLS_DIR` (~/Calls), `CALLREC_MODELS` (the downloaded models: `<repo>/models`, Homebrew
+`~/Library/Application Support/Shepit/models`; LocalVQE stays in `<repo>/models`), `CALLREC_LANG` (a Whisper code or auto; the app's default is auto, not the
 system language; the summary is written in it), `CALLREC_UI_LANG` (uk | en, the transcript labels; default as the UI), `CALLREC_MODEL` (Whisper model path),
 `CALLREC_SUMMARY` (claude | codex | api | none), `CALLREC_DIARIZE` (off | on), `CALLREC_SPEAKERS`,
 `CALLREC_SPEAKER_THRESHOLD`, `CALLREC_SUMMARY_MODEL` / `_EFFORT` (Claude Code:
@@ -114,6 +121,30 @@ logs its reason and fails the step. The settings window opens once on the first 
   micDevice, settingsTab, summaryAuto, browsersOff (bundle ids of the browsers unticked in General)). API key: Keychain service `local.callrecorder`, account `summary-api-key`.
 - Updater log: `~/Library/Logs/Shepit-update.log` (git), `~/Library/Logs/Shepit-install.log` (install.sh). App errors: `log show --predicate 'process == "Shepit"' --last 10m`
   (use `/usr/bin/log` in zsh).
+
+## Homebrew
+
+`brew install best-username/tap/shepit` builds from the release tarball on the user's Mac (no bottle,
+no Developer ID: a local build is not quarantined, so Gatekeeper has nothing to check) and keeps the
+pipeline in `$(brew --prefix)/opt/shepit/libexec`, the stable path the app's `CallRecorderRepo`
+points at; the app also carries `ShepitHomebrew` (the opt prefix), which switches it to Homebrew mode.
+The build sandbox has no network and no home folder: LocalVQE, ggml and its model are formula
+resources; the Whisper and diarization models, `uv`'s Python and the copy of the app in
+`~/Applications` come from `shepit-setup` (`install.sh` with `SHEPIT_HOMEBREW`), which also takes the
+models over from a git install (APFS clones) and removes its `~/.local/bin/call` link.
+
+- Updates: `brew upgrade shepit` replaces the keg, not the running copy in `~/Applications`, so a
+  recording goes on. The app compares its executable with the keg's (`Updater.brewHasNewer`): at
+  launch it runs `shepit-setup` when they differ (build.sh refuses during a recording), later it
+  offers Update. A pipeline started from a keg runs from a copy of it (`process-call.sh`, the
+  `Cellar` check), since `brew cleanup` deletes the old keg under a running pipeline.
+- `brew uninstall` has no hook: the app finds its pipeline gone at launch and offers the Trash.
+  Calls, models, settings and the Keychain item are never touched.
+- Test the formula with real Homebrew: `tests/test_homebrew.sh` (a local tap from the working tree;
+  install, `brew test`, upgrade, uninstall, reinstall; never runs `shepit-setup`). It builds from
+  `git stash create`, which leaves untracked files out: `git add` new files first.
+  `SHEPIT_TEST_SKIP_DEPS="uv whisper.cpp"` when brew would otherwise upgrade them (and their
+  dependents) on this Mac. `brew test` cannot run `Shepit --selftest`: no window server in its sandbox.
 
 ## UI languages
 
@@ -150,9 +181,12 @@ the same keys, add it to `CFBundleLocalizations`, and teach `t` in the scripts.
   (`ln -s ../../models models` in the worktree) before processing a recording there. After the
   merge, in the main clone: `git pull --ff-only`, then `./build.sh` again.
 - Plans and ideas are GitHub issues; a PR that closes one says `Closes #N`.
+- Which version a release gets, and how a release is made: CONTRIBUTING.md → Versions and releases.
 - Releases: installs track `stable` (cloned with `-b stable`; daily check `git rev-list HEAD..@{u}`).
   A release (from a `main` pulled after the merge) is `git push origin main:stable` plus a tag `vX.Y` (match
-  `CFBundleShortVersionString` in `app/Info.plist`), so run the tests before it. A merge into
+  `CFBundleShortVersionString` in `app/Info.plist`), so run the tests before it. The tag also runs
+  `.github/workflows/homebrew.yml`: `tests/test_homebrew.sh` on a macOS runner, then the formula with
+  the tag's tarball url and sha256 goes to `best-username/homebrew-tap` (secret `TAP_TOKEN`). A merge into
   `main` alone reaches no one but clones still on `main`.
 - Ask the user before pushing; commits end with a `Co-Authored-By` line only.
 - Update counts from the commit the app was built from (`ShepitCommit` in its Info.plist, `+` =

@@ -36,6 +36,7 @@ enum Settings {
         env["CALLS_DIR"] = callsDir(defaults).path
         env["CALLREC_LANG"] = defaults.string(forKey: "language") ?? defaultLanguage
         env["CALLREC_MODEL"] = WhisperModel.selected(defaults).path.path
+        env["CALLREC_MODELS"] = Paths.models.path
         env["CALLREC_DIARIZE"] = defaults.bool(forKey: "diarize") ? "on" : "off"  // off by default
         let summary = defaults.string(forKey: "summary") ?? defaultSummary()
         // The settings find the CLIs (also inside the ChatGPT app); the pipeline uses the same ones.
@@ -125,7 +126,7 @@ enum Keychain {
 
 // MARK: - Models
 
-/// The Whisper models the app offers; files live in <repo>/models, as install.sh puts them.
+/// The Whisper models the app offers; files live in Paths.models, where install.sh puts them.
 struct WhisperModel: Identifiable {
     let file: String
     let name: String
@@ -133,34 +134,52 @@ struct WhisperModel: Identifiable {
     let bytes: Int64
     let sha256: String
     var id: String { file }
-    var path: URL { Paths.repo.appendingPathComponent("models/\(file)") }
+    var path: URL { Paths.models.appendingPathComponent(file) }
     var url: URL { URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/\(file)")! }
     var installed: Bool { FileManager.default.fileExists(atPath: path.path) }
 
     static let all = [
         WhisperModel(file: "ggml-large-v3-turbo-q8_0.bin", name: "Whisper large-v3 turbo",
-                     detail: String(localized: "Fast: an hour of a call takes ~1.5 min. The default."), bytes: 874_188_075,
+                     detail: String(localized: "Fast: an hour of a call takes ~2 min. The default."), bytes: 874_188_075,
                      sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1"),
         WhisperModel(file: "ggml-large-v3-q5_0.bin", name: "Whisper large-v3",
-                     detail: String(localized: "The full model: ~2.5 times slower (an hour takes ~4 min), fuller in places on a trial."), bytes: 1_081_140_203,
+                     detail: String(localized: "The full model: ~2.5 times slower (an hour takes ~5 min), the text read better in a test."), bytes: 1_081_140_203,
                      sha256: "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1"),
     ]
 
-    /// The chosen model when its file is there, else the default.
+    /// The chosen model when its file is there, else the default, else the other one if only that is there.
     static func selected(_ defaults: UserDefaults = .standard) -> WhisperModel {
-        all.first { $0.file == defaults.string(forKey: "whisperModel") && $0.installed } ?? all[0]
+        selected(defaults.string(forKey: "whisperModel"))
+    }
+
+    /// Views pass their @AppStorage value: SwiftUI redraws a view only for a setting its body reads.
+    static func selected(_ file: String?, installed: (WhisperModel) -> Bool = \.installed) -> WhisperModel {
+        all.first { $0.file == file && installed($0) } ?? all.first(where: installed) ?? all[0]
     }
 }
 
-/// Downloads a model into models/<file>.part, checks its SHA-256 and only then renames it.
+/// Downloads a model into models/<file>.part, checks its SHA-256, only then renames it and turns it on:
+/// a download that fails, or that the app's quit ends, leaves the setting at the model in use.
 final class ModelStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published var progress: [String: Double] = [:]
     @Published var error: String?
     @Published var revision = 0  // bumped when a file appears or goes, so the list redraws
     private lazy var session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
     private var tasks: [Int: WhisperModel] = [:]
+    private var wanted: String?  // the file to turn on when it is here
 
-    func download(_ model: WhisperModel) {
+    /// Turns a model on, downloading it first when it is not on the Mac; a download of another one stops.
+    func use(_ model: WhisperModel) {
+        WhisperModel.all.filter { $0.file != model.file && progress[$0.file] != nil }.forEach(cancel)
+        if model.installed {
+            UserDefaults.standard.set(model.file, forKey: "whisperModel")
+        } else {
+            wanted = model.file
+            if progress[model.file] == nil { download(model) }
+        }
+    }
+
+    private func download(_ model: WhisperModel) {
         error = nil
         progress[model.file] = 0
         let task = session.downloadTask(with: model.url)
@@ -169,6 +188,7 @@ final class ModelStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     func cancel(_ model: WhisperModel) {
+        if wanted == model.file { wanted = nil }  // also when only the checksum is left
         session.getAllTasks { all in
             all.filter { self.tasks[$0.taskIdentifier]?.file == model.file }.forEach { $0.cancel() }
         }
@@ -200,14 +220,25 @@ final class ModelStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
         }
         DispatchQueue.global(qos: .utility).async {
             let ok = sha256(of: part) == model.sha256
-            if ok { try? FileManager.default.moveItem(at: part, to: model.path) } else { try? FileManager.default.removeItem(at: part) }
-            DispatchQueue.main.async { self.finish(model, ok ? nil : String(localized: "checksum mismatch, the file is deleted")) }
+            DispatchQueue.main.async {
+                var failure = ok ? nil : String(localized: "checksum mismatch, the file is deleted")
+                if ok && self.wanted == model.file {  // else cancelled meanwhile: not kept
+                    do {
+                        try FileManager.default.moveItem(at: part, to: model.path)
+                        UserDefaults.standard.set(model.file, forKey: "whisperModel")
+                    } catch { failure = String(localized: "could not save: \(error.localizedDescription)") }
+                }
+                try? FileManager.default.removeItem(at: part)  // still there unless it became the model
+                self.finish(model, failure)
+            }
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, let model = tasks[task.taskIdentifier] else { return }
-        finish(model, (error as NSError).code == NSURLErrorCancelled ? nil : error.localizedDescription)
+        let cancelled = (error as NSError).code == NSURLErrorCancelled
+        finish(model, cancelled ? nil : error.localizedDescription)
+        if cancelled && wanted == model.file { download(model) }  // turned on again before the cancel came through
     }
 
     private func finish(_ model: WhisperModel, _ failure: String?) {
@@ -314,7 +345,9 @@ final class History: ObservableObject {
 
 // MARK: - Updates
 
-/// The app is installed from a git clone: an update is `git pull` + `build.sh`.
+/// Installed from a git clone, an update is `git pull` + `install.sh`. Installed with Homebrew,
+/// `brew upgrade shepit` builds the new version beside this copy; an update is `shepit-setup`,
+/// which puts that build in place of this one (and downloads what the new version needs).
 final class Updater: ObservableObject {
     enum State: Equatable { case unknown, checking, upToDate, available(Int), updating, failed(String) }
     @Published var state = State.unknown
@@ -331,6 +364,20 @@ final class Updater: ObservableObject {
 
     func check() {
         guard state != .updating else { return }  // the daily check would end the folder lock and the progress
+        if let brew = Paths.homebrew {
+            let keg = brew.appendingPathComponent("Shepit.app/Contents/MacOS/Shepit")
+            let newer = Self.brewHasNewer(own: Bundle.main.executableURL, brew: keg)
+            state = newer ? .available(0) : .upToDate
+            // Once per Homebrew build: opt/shepit points into Cellar/shepit/<version>.
+            let built = keg.resolvingSymlinksInPath().path
+            if newer && UserDefaults.standard.string(forKey: "notifiedUpdate") != built {
+                UserDefaults.standard.set(built, forKey: "notifiedUpdate")
+                onNewVersion?(0)
+            } else if !newer {
+                UserDefaults.standard.removeObject(forKey: "notifiedUpdate")
+            }
+            return
+        }
         state = .checking
         // The commit this app was built from (build.sh; "+" marks local edits). Unknown → "-".
         let build = ((Bundle.main.object(forInfoDictionaryKey: "ShepitCommit") as? String) ?? "").filter(\.isHexDigit)
@@ -376,14 +423,19 @@ final class Updater: ObservableObject {
         progress = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.step = Self.lastStep((try? String(contentsOf: Self.installLog, encoding: .utf8)) ?? "")
         }
-        let script = """
+        // Homebrew: brew upgrade has built the new version already; shepit-setup ($1) is install.sh.
+        let setup = Paths.homebrew?.appendingPathComponent("bin/shepit-setup").path
+        let pull = setup != nil ? "" : """
             changed="$(git status --porcelain --untracked-files=no | cut -c4- | tr '\\n' ' ')"
             [ -z "$changed" ] || { echo "\(Self.localChanges) $changed"; exit 3; }
             git pull --ff-only -q || exit
-            mkdir -p "\(Self.installLog.deletingLastPathComponent().path)"
-            ./install.sh > "\(Self.installLog.path)" 2>&1 || { echo "\(Self.installFailed)"; tr '\\r' '\\n' < "\(Self.installLog.path)" | tail -n 20; exit 1; }
+
             """
-        run(script) { ok, out in
+        let script = pull + """
+            mkdir -p "\(Self.installLog.deletingLastPathComponent().path)"
+            \(setup == nil ? "./install.sh" : "\"$1\"") > "\(Self.installLog.path)" 2>&1 || { echo "\(Self.installFailed)"; tr '\\r' '\\n' < "\(Self.installLog.path)" | tail -n 20; exit 1; }
+            """
+        run(script, args: setup.map { [$0] } ?? []) { ok, out in
             self.progress?.invalidate()
             self.step = nil
             // Success ends with build.sh quitting this app; still running means the restart did not happen.
@@ -423,10 +475,17 @@ final class Updater: ObservableObject {
             ?? String(localized: "see \(log.path)")
     }
 
-    private func run(_ script: String, done: @escaping (Bool, String) -> Void) {
+    /// Homebrew built a Shepit other than this one (an upgrade or a reinstall): the files differ.
+    /// Both are ad-hoc signed builds, so the bytes are the only version there is.
+    static func brewHasNewer(own: URL?, brew: URL) -> Bool {
+        guard let theirs = try? Data(contentsOf: brew, options: .mappedIfSafe) else { return false }
+        return own.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) } != theirs
+    }
+
+    private func run(_ script: String, args: [String] = [], done: @escaping (Bool, String) -> Void) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        process.arguments = ["-c", script]
+        process.arguments = ["-c", script, "shepit-update"] + args
         process.currentDirectoryURL = Paths.repo
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -487,7 +546,7 @@ struct SettingsView: View {
             Divider()
             HStack {
                 Circle().fill(.green).frame(width: 7, height: 7)
-                Button(WhisperModel.selected().name) { tab = "models" }.buttonStyle(.plain)
+                Button(WhisperModel.selected(whisperModel).name) { tab = "models" }.buttonStyle(.plain)
                 Spacer()
                 if case .available = updater.state {
                     Button("Update available") { tab = "about" }.buttonStyle(.link).foregroundStyle(.pink)
@@ -506,9 +565,9 @@ private func note(_ text: LocalizedStringKey) -> some View {
     Text(text).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
 }
 
-/// For a String that is already localized (String(localized:)); a literal takes the overload above.
-@_disfavoredOverload
-private func note(_ text: String) -> some View {
+/// For a String that is already localized (String(localized:)). Its own label: with two unlabelled
+/// overloads Swift took this one for literals too, and every note stayed in English.
+private func note(verbatim text: String) -> some View {
     Text(verbatim: text).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
 }
 
@@ -681,7 +740,7 @@ private struct SummaryTab: View {
             }
             if summary == "claude" {
                 Section("Claude Code") {
-                    note(Settings.cliPath("claude").map { String(localized: "Found: \($0)") }
+                    note(verbatim: Settings.cliPath("claude").map { String(localized: "Found: \($0)") }
                         ?? String(localized: "Claude Code not found: transcript only"))
                     Picker("Model", selection: $model) {
                         Text("Sonnet").tag("sonnet")
@@ -698,7 +757,7 @@ private struct SummaryTab: View {
             }
             if summary == "codex" {
                 Section("Codex") {
-                    note(Settings.cliPath("codex").map { String(localized: "Found: \($0). It must be signed in: codex login.") }
+                    note(verbatim: Settings.cliPath("codex").map { String(localized: "Found: \($0). It must be signed in: codex login.") }
                         ?? String(localized: "Codex not found: install the ChatGPT app or brew install codex. Transcript only until then."))
                     TextField("Model", text: $codexModel, prompt: Text("Codex default"))
                     note("Empty: the model from the Codex settings. High depth.")
@@ -710,7 +769,8 @@ private struct SummaryTab: View {
                     TextField("Model", text: $apiModel, prompt: Text("gpt-4.1-mini"))
                     // no @State: it is a macro, and Command Line Tools have no SwiftUI macro plugin
                     SecureField("Key", text: Binding(get: { Keychain.read() ?? "" }, set: { Keychain.save($0) }))
-                    note("OpenAI: https://api.openai.com/v1 · Claude: https://api.anthropic.com/v1 · Ollama: http://localhost:11434/v1 (no key). The key is kept in the Keychain.")
+                    // verbatim: SwiftUI reads a localized literal as Markdown and makes links of the addresses
+                    note(verbatim: String(localized: "OpenAI: https://api.openai.com/v1 · Claude: https://api.anthropic.com/v1 · Ollama: http://localhost:11434/v1 (no key). The key is kept in the Keychain."))
                 }
             }
         }
@@ -803,7 +863,11 @@ private struct AboutTab: View {
                 } else if updater.recording, case .available = updater.state {
                     Text("Update after the call: a recording is in progress").font(.caption).foregroundStyle(.secondary)
                 }
-                note("Installed from git: an update is git pull and ./install.sh (installs what is new and rebuilds). Checks by itself once a day. Never updates during a recording.")
+                if Paths.homebrew != nil {
+                    note("Installed with Homebrew: update it with brew upgrade shepit. Shepit then switches to the new version when it starts, or when you press Update. Never updates during a recording.")
+                } else {
+                    note("Installed from git: an update is git pull and ./install.sh (installs what is new and rebuilds). Checks by itself once a day. Never updates during a recording.")
+                }
             }
         }
         .formStyle(.grouped)
@@ -814,6 +878,7 @@ private struct AboutTab: View {
         case .unknown: String(localized: "Not checked yet")
         case .checking: String(localized: "Checking…")
         case .upToDate: String(localized: "Latest version")
+        case .available(0): String(localized: "Homebrew has installed a new version: Update restarts Shepit with it")
         case .available(let n): String(localized: "Update available (\(n) new commits)")
         case .updating: String(localized: "Updating… the app will restart")
         case .failed(let why): why
@@ -834,32 +899,37 @@ private struct ModelsTab: View {
                 if let error = store.error { Text(error).foregroundStyle(.red) }
             }
             Section {
-                note("Models live in \((Paths.repo.path as NSString).abbreviatingWithTildeInPath)/models. A model applies from the next call; to redo an old one, delete its transcript.txt and press «Process again» in History.")
+                note("Models live in \((Paths.models.path as NSString).abbreviatingWithTildeInPath). A model applies from the next call; to redo an old one, delete its transcript.txt and press «Process again» in History.")
             }
         }
         .formStyle(.grouped)
     }
 
     private func row(_ model: WhisperModel) -> some View {
-        let inUse = WhisperModel.selected().file == model.file
+        let inUse = WhisperModel.selected(selected).file == model.file
         let size = ByteCountFormatter.string(fromByteCount: model.bytes, countStyle: .file)
         return HStack {
             Image(systemName: inUse ? "largecircle.fill.circle" : "circle")
                 .foregroundStyle(model.installed ? Color.accentColor : .secondary)
-                .onTapGesture { if model.installed { selected = model.file } }
+                .onTapGesture { store.use(model) }
             VStack(alignment: .leading, spacing: 2) {
                 if inUse { Text("\(model.name) — in use") } else { Text(verbatim: model.name) }
                 Text(verbatim: "\(model.detail) \(size).").font(.caption).foregroundStyle(.secondary)
+                if model.installed {
+                    Label("Downloaded", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green)
+                } else if store.progress[model.file] == nil {
+                    Label("Not downloaded: it downloads when you turn it on", systemImage: "icloud.and.arrow.down").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Label("Downloading: it turns on when it is here", systemImage: "arrow.down.circle").font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer()
             if let p = store.progress[model.file] {
                 ProgressView(value: p).frame(width: 110)
                 Button("Cancel") { store.cancel(model) }
-            } else if !model.installed {
-                Button("Download") { store.download(model) }
-            } else if !inUse {
-                Button("Use") { selected = model.file }
-                Button("Delete") { store.delete(model) }
+            } else if !inUse || !model.installed {
+                Button("Use") { store.use(model) }
+                if model.installed { Button("Delete") { store.delete(model) } }
             }
         }
         .padding(.vertical, 2)

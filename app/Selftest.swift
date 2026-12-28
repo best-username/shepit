@@ -148,6 +148,18 @@ func runSelftest() {
     precondition(Updater.behind(head: 0, sinceBuild: 0) == 0)
     precondition(Updater.behind(head: 0, sinceBuild: nil) == 1)
     precondition(Updater.behind(head: 4, sinceBuild: nil) == 4)
+    // Homebrew: the models live outside the versioned keg; a git clone keeps them in models/.
+    let repo = URL(fileURLWithPath: "/r"), home = URL(fileURLWithPath: "/h")
+    precondition(Paths.models(homebrew: false, repo: repo, home: home).path == "/r/models")
+    precondition(Paths.models(homebrew: true, repo: repo, home: home).path == "/h/Library/Application Support/Shepit/models")
+    // Homebrew has a newer build when its executable differs from this one; none at all is no update.
+    let builds = base.appendingPathComponent("builds")
+    try! FileManager.default.createDirectory(at: builds, withIntermediateDirectories: true)
+    let (mine, same, other) = (builds.appendingPathComponent("a"), builds.appendingPathComponent("b"), builds.appendingPathComponent("c"))
+    try! Data("v1".utf8).write(to: mine); try! Data("v1".utf8).write(to: same); try! Data("v2".utf8).write(to: other)
+    precondition(!Updater.brewHasNewer(own: mine, brew: same))
+    precondition(Updater.brewHasNewer(own: mine, brew: other))
+    precondition(!Updater.brewHasNewer(own: mine, brew: builds.appendingPathComponent("gone")))
 
     // What a call starts: the old autoStart switch carries over until a mode is chosen.
     let modes = UserDefaults(suiteName: "shepit-selftest-mode")!
@@ -180,8 +192,13 @@ func runSelftest() {
 
     // Models: a chosen model that is not downloaded falls back to the default; SHA-256 of a file.
     settings.set("ggml-no-such-model.bin", forKey: "whisperModel")
-    precondition(WhisperModel.selected(settings).file == WhisperModel.all[0].file)
-    precondition(Settings.pipelineEnvironment([:], settings, apiKey: key)["CALLREC_MODEL"]?.hasSuffix("models/ggml-large-v3-turbo-q8_0.bin") == true)
+    precondition(WhisperModel.selected(settings).file == WhisperModel.selected(nil).file)
+    let turbo = WhisperModel.all[0].file, large = WhisperModel.all[1].file
+    let chosen = { (file: String?, here: [String]) in WhisperModel.selected(file, installed: { here.contains($0.file) }).file }
+    precondition(chosen(large, [turbo, large]) == large && chosen(turbo, [turbo, large]) == turbo && chosen(nil, [turbo, large]) == turbo)
+    precondition(chosen(large, [turbo]) == turbo && chosen(turbo, [large]) == large && chosen(nil, [large]) == large && chosen(large, []) == turbo)
+    precondition(Settings.pipelineEnvironment([:], settings, apiKey: key)["CALLREC_MODEL"]?.hasSuffix("models/\(WhisperModel.selected(nil).file)") == true)
+    precondition(WhisperModel.all[0].file == "ggml-large-v3-turbo-q8_0.bin")  // the default, the same as install.sh and process-call.sh
     let abc = base.appendingPathComponent("abc.txt")
     try! "abc".write(to: abc, atomically: true, encoding: .utf8)
     precondition(sha256(of: abc) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")

@@ -32,7 +32,7 @@ on_int() {
 trap on_int INT
 
 mkdir -p "$CALLS"
-open -g "$url" || { t "Shepit не встановлено — запусти ./install.sh у теці репозиторію" "Shepit is not installed: run ./install.sh in the repository folder" >&2; exit 1; }
+open -g "$url" || { t "Shepit не встановлено — запусти shepit-setup (Homebrew) або ./install.sh у теці репозиторію" "Shepit is not installed: run shepit-setup (Homebrew) or ./install.sh in the repository folder" >&2; exit 1; }
 
 # The app answers by writing "<folder>\n<req>" to .current.
 for _ in $(seq 50); do

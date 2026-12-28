@@ -14,6 +14,13 @@ if [ -z "${CALLREC_LOCKED:-}" ]; then
   mkdir -p "$CALLS"
   CALLREC_LOCKED=1 exec /usr/bin/lockf -k "$CALLS/.pipeline.lock" "$0" "$@"
 fi
+# Installed with Homebrew (the files are in a Cellar keg): run from a copy, since `brew upgrade`
+# deletes the old version's files, which would pull them from under a run in progress.
+if [ -z "${CALLREC_SNAPSHOT:-}" ] && case "$(cd -P "$HERE" && pwd)" in */Cellar/*) true ;; *) false ;; esac; then
+  SNAP="$(mktemp -d "${TMPDIR:-/tmp}/shepit-pipeline.XXXXXX")"
+  cp -cR "$HERE/" "$SNAP/" 2>/dev/null || cp -R "$HERE/" "$SNAP/"
+  CALLREC_SNAPSHOT="$SNAP" exec "$SNAP/process-call.sh" "$@"
+fi
 
 DIR="$(cd "${1:?usage: process-call.sh <call-folder>}" && pwd)"
 GLOSSARY="${GLOSSARY:-$CALLS/glossary.md}"
@@ -27,8 +34,14 @@ CODEX_BIN="${CODEX_BIN:-$(command -v codex || echo /opt/homebrew/bin/codex)}"
 # Redo a summary: rm <folder>/summary.md; CALLREC_SUMMARY_EFFORT=max (or CALLREC_SUMMARY_MODEL=opus) process-call.sh <folder>
 SUMMARY_MODEL="${CALLREC_SUMMARY_MODEL:-sonnet}"
 SUMMARY_EFFORT="${CALLREC_SUMMARY_EFFORT:-high}"
-MODEL="${CALLREC_MODEL:-$HERE/models/ggml-large-v3-turbo-q8_0.bin}"   # chosen in the settings (Моделі)
-VAD_MODEL="$HERE/models/ggml-silero-v5.1.2.bin"
+# Downloaded models: <repo>/models for a git install; the app passes ~/Library/Application Support/Shepit/models
+# for Homebrew, where <repo>/models holds only LocalVQE (clean.py), built with the formula.
+export CALLREC_MODELS="${CALLREC_MODELS:-$HERE/models}"
+MODEL="${CALLREC_MODEL:-$CALLREC_MODELS/ggml-large-v3-turbo-q8_0.bin}"   # chosen in the settings (Моделі)
+# by hand, on a Mac that has only large-v3 (install.sh does not bring turbo back)
+[ -n "${CALLREC_MODEL:-}" ] || [ -f "$MODEL" ] || [ ! -f "$CALLREC_MODELS/ggml-large-v3-q5_0.bin" ] \
+  || MODEL="$CALLREC_MODELS/ggml-large-v3-q5_0.bin"
+VAD_MODEL="$CALLREC_MODELS/ggml-silero-v5.1.2.bin"
 DIARIZE="${CALLREC_DIARIZE:-off}"           # on: the others told apart by voice, a language per turn; off: one track per channel
 SHERPA_ONNX=2.0.3                           # diarize.py's sherpa-onnx, pinned (install.sh fetches the same)
 STEP=start
@@ -52,6 +65,7 @@ notify() {
 # failing pipeline or subshell (the summary step) would exit through `set -e` silently.
 on_exit() {
   local rc=$?
+  [ -z "${CALLREC_SNAPSHOT:-}" ] || rm -rf "$CALLREC_SNAPSHOT"
   [ "$rc" -eq 0 ] && return 0
   rm -rf "$DIR/transcript.tmp" "$DIR/transcript.fixed" "$DIR/summary.tmp" "$DIR/.tmp" "$DIR"/*.part
   log "error: $STEP"
@@ -87,61 +101,85 @@ tracks() {
   fi
 }
 TAB="$(printf '\t')"  # BSD sed takes no \t in a replacement
-# Whisper lines as "<start with ms><TAB>[hh:mm:ss] <label>: text"; the first field sorts two passes by time.
-# One word per line (<time> TAB <speaker> TAB <word>): with the glossary prompt Whisper glues
-# replies minutes apart into one segment stamped with the first one's time; words keep their own.
-# transcribe <wav> <label> [language]: the language of this track, else the setting.
+# One word per line (<start> TAB <end> TAB <word>): with the glossary prompt Whisper glues replies
+# minutes apart into one segment stamped with the first one's time; words keep their own.
+# transcribe <wav> [language]: the language of this track, else the setting.
 transcribe() {
-  "$WHISPER_BIN" -m "$MODEL" -l "${3:-$LANGUAGE}" -np --prompt "$(glossary_prompt)" --carry-initial-prompt \
+  "$WHISPER_BIN" -m "$MODEL" -l "${2:-$LANGUAGE}" -np --prompt "$(glossary_prompt)" --carry-initial-prompt \
     --vad -vm "$VAD_MODEL" -ml 1 -sow -f "$1" \
-    | sed -nE "s/^\[([0-9:]+\.[0-9]+) --> [^]]*\] +([^ ].*)\$/\1${TAB}$2${TAB}\2/p"
+    | sed -nE "s/^\[([0-9:]+\.[0-9]+) --> ([0-9:]+\.[0-9]+)\] +([^ ].*)\$/\1${TAB}\2${TAB}\3/p"
 }
-# place <track.wav> <me|others> <n>: Whisper's word times in a track → call times and speaker labels
-# through <track>.turns (start, end, speaker, offset in the track per turn): a word belongs to the
-# last turn starting in the track at or before it, and is clamped into that turn, as Whisper's times
-# drift. No turns file: the track is the whole channel, times stay, one speaker. Labels: Я / Інші
-# (one voice among the others) / Співрозмовник N, in English Me / Others / Speaker N.
+# place <track.wav> <me|others> <n>: Whisper's words of a track → phrases at their call time: <start>
+# TAB <speaker> TAB <last word's start> TAB <text>. <track>.turns (start, end, speaker, offset in the
+# track, number in the channel per turn) says whose a word is: the last turn starting in the track at
+# or before the word's middle (at most 0.5 s in: Whisper stretches the end of a word over the silence
+# after it; 0.3 s, the gap between turns, gives more words to the wrong speaker); its time is clamped
+# into that turn. Whisper's times drift, so a change of turn within 3 words and 1.5 s of a sentence
+# start moves there, unless a whole short reply would go to the other speaker or the turn already
+# starts with a capital letter (a reply to a cut-off sentence) or one speaker goes on after somebody
+# else. No turns file: the track is the whole channel, times stay, one speaker.
+# A phrase ends with a sentence, a turn's speaker, a turn on another language's track (a skipped
+# number) or a pause (1.5 s from word to word), so the other channel never cuts into it; Whisper can
+# go a minute without a full stop, so past 20 words it also ends at a comma, at 40 anywhere.
+# Labels: Я / Інші (one voice among the others) / Співрозмовник N, in English Me / Others / Speaker N.
 place() {
-  awk -F "$TAB" -v OFS="$TAB" -v tf="${1%.wav}.turns" -v who="$2" -v n="$3" \
+  LC_ALL=C awk -F "$TAB" -v OFS="$TAB" -v tf="${1%.wav}.turns" -v who="$2" -v n="$3" \
       -v me="$(t Я Me)" -v one="$(t Інші Others)" -v pre="$(t "Співрозмовник " "Speaker ")" '
-    BEGIN { while ((getline line < tf) > 0) { split(line, f, "\t"); m++; s[m] = f[1]; e[m] = f[2]; k[m] = f[3]; o[m] = f[4] } }
-    { split($1, a, ":"); t = a[1] * 3600 + a[2] * 60 + a[3]; spk = 1
-      if (m) { c = 1; for (i = 2; i <= m && o[i] <= t; i++) c = i
-               d = t - o[c]; if (d < 0) d = 0; if (d > e[c] - s[c]) d = e[c] - s[c]; t = s[c] + d; spk = k[c] }
-      $1 = sprintf("%02d:%02d:%06.3f", int(t / 3600), int(t / 60) % 60, t - int(t / 60) * 60)
-      $2 = who == "me" ? me : n <= 1 ? one : pre spk; print }'
+    function sec(x,  p) { split(x, p, ":"); return p[1] * 3600 + p[2] * 60 + p[3] }
+    function stamp(x) { return sprintf("%02d:%02d:%06.3f", int(x / 3600), int(x / 60) % 60, x - int(x / 60) * 60) }
+    function abs(x) { return x < 0 ? -x : x }
+    function call(x, c,  d) {   # track time → call time, inside turn c
+      if (!m) return x
+      d = x - o[c]; if (d < 0) d = 0; if (d > e[c] - s[c]) d = e[c] - s[c]; return s[c] + d
+    }
+    # LC_ALL=C: awk sees bytes, so capitals past A-Z are listed, not a range
+    function capital(x) { return x ~ /^([A-Z]|А|Б|В|Г|Ґ|Д|Е|Ё|Є|Ж|З|И|І|Ї|Й|К|Л|М|Н|О|П|Р|С|Т|У|Ф|Х|Ц|Ч|Ш|Щ|Ы|Э|Ю|Я|Ą|Ć|Ę|Ł|Ń|Ó|Ś|Ź|Ż|Ä|Ö|Ü|À|Â|Æ|Ç|È|É|Ê|Ë|Î|Ï|Ô|Œ|Ù|Û|Á|Í|Ñ|Ú|Ã|Õ|Ì|Ò|¿|¡)/ }
+    function all(from, to, run,  x) { for (x = from; x <= to; x++) if (r[turn[x]] != run) return 0; return 1 }
+    function flush() { if (text != "") print stamp(from), (who == "me" ? me : n <= 1 ? one : pre spk), stamp(last), text; text = "" }
+    BEGIN { while ((getline line < tf) > 0) { split(line, f, "\t"); m++; s[m] = f[1]; e[m] = f[2]; k[m] = f[3]; o[m] = f[4]; q[m] = f[5]
+      # r: turns of one speaker with nobody between them, on this track or another, are one run
+      r[m] = r[m - 1] + (m == 1 || k[m] != k[m - 1] || q[m] - q[m - 1] > 1) } }
+    { a[NR] = sec($1); mid = (sec($2) - a[NR]) / 2; mid = a[NR] + (mid < 0 ? 0 : mid > 0.5 ? 0.5 : mid); w[NR] = $3
+      first[NR] = NR == 1 || w[NR - 1] ~ /([.?!]|…)$/
+      c = 1; for (i = 2; i <= m && o[i] <= mid; i++) c = i; turn[NR] = c
+      # a long word that overlaps this one can have a later middle: it still comes no later than this one
+      for (i = NR - 1; i && turn[i] > c && a[i] <= a[NR]; i--) turn[i] = c }
+    END {
+      for (j = 2; j <= NR; j++) if (turn[j] != turn[j - 1] && !first[j])
+        for (d = 1; d <= 3; d++) {
+          i = first[j - d] ? j - d : first[j + d] && !capital(w[j]) ? j + d : 0
+          # the words that move are of one run, and at least one word of it stays when they leave it; the turns are the
+          # ones after earlier moves, so they never go back in time
+          stay = r[turn[j]] != r[turn[j - 1]]
+          if (stay && k[turn[j]] == k[turn[j - 1]]) break   # one speaker, somebody between: a move only breaks the order
+          if (i && abs(a[i] - a[j]) <= 1.5 && (i < j ? all(i - stay, j - 1, r[turn[j - 1]]) : all(j, i - 1 + stay, r[turn[j]]))) {
+            for (x = i; x < j; x++) turn[x] = turn[j]
+            for (x = j; x < i; x++) turn[x] = turn[j - 1]
+            break
+          }
+        }
+      for (j = 1; j <= NR; j++) {
+        c = turn[j]; at = call(a[j], c)
+        if (first[j] || (m && r[c] != run) || at - last > 1.5 || size >= (w[j - 1] ~ /,$/ ? 20 : 40)) {
+          flush(); from = at; spk = m ? k[c] : 1; run = r[c]; size = 0
+        }
+        text = text (text == "" ? "" : " ") w[j]; last = at; size++
+      }
+      flush()
+    }'
 }
-# Words sorted by time → lines: a new line on a new speaker, a pause over 3 s, or at a sentence
-# end past 40 words. Word times are approximate: in cross-talk a short reply can land 1–3 s off.
+# Phrases sorted by time → lines: a new line on a new speaker, a pause over 3 s, or for the
+# phrase after 40 words.
 # LC_ALL=C: macOS awk compares strings by collation, where «Я» and «Інші» come out equal.
 lines() {
   LC_ALL=C awk -F "$TAB" '
-    { split($1, a, ":"); t = a[1] * 3600 + a[2] * 60 + a[3] }
-    $2 != who || t - last > 3 || (n >= 40 && prev ~ /[.?!]$/) {
+    function sec(x,  p) { split(x, p, ":"); return p[1] * 3600 + p[2] * 60 + p[3] }
+    $2 != who || sec($1) - last > 3 || n >= 40 {
       if (line != "") print line
       line = "[" substr($1, 1, 8) "] " $2 ":"; who = $2; n = 0
     }
-    { line = line " " $3; last = t; prev = $3; n++ }
+    { line = line " " $4; last = sec($3); n += split($4, words, " ") }
     END { if (line != "") print line }'
-}
-# A 1–2 word line wedged into the other speaker's turn (that turn resumes within 3 s) is mostly a
-# word whose approximate time landed mid-sentence, or a «так»: it stays inside that turn, in brackets.
-fold_wedges() {
-  LC_ALL=C awk '
-    function sec(l) { return substr(l, 2, 2) * 3600 + substr(l, 5, 2) * 60 + substr(l, 8, 2) }
-    function who(l,  s) { s = substr(l, 12); return substr(s, 1, index(s, ":") - 1) }   # after "[hh:mm:ss] "
-    function text(l) { return substr(l, index(l, ": ") + 2) }
-    { l[NR] = $0 }
-    END {
-      out = l[1]
-      for (i = 2; i <= NR; i++) {
-        c = l[i]; n = l[i + 1]
-        if (i < NR && split(text(c), w, " ") <= 2 && who(n) == who(out) && who(c) != who(out) && sec(n) - sec(c) <= 3) {
-          out = out " (" who(c) ": " text(c) ") " text(n); i++
-        } else { if (out != "") print out; out = c }
-      }
-      if (out != "") print out
-    }'
 }
 
 # Canonical spellings from the glossary ("- SLA (кажуть …) — …" -> "SLA"), in file order:
@@ -263,16 +301,17 @@ if [ ! -f "$DIR/transcript.txt" ]; then
   if [ "$LANGUAGE" = auto ]; then tracks "$DIR/me16k.wav" me --speakers 1; else printf '%s\t%s\n' "$DIR/me16k.wav" "$LANGUAGE"; fi > "$DIR/.tmp/me.list"
   n="$(cut -f1 "$DIR/.tmp/others.list" | while IFS= read -r f; do [ ! -f "${f%.wav}.turns" ] || cut -f3 "${f%.wav}.turns"; done \
     | sort -u | awk 'END { print NR ? NR : 1 }')"
+  log "whisper: $(basename "$MODEL" .bin), language $LANGUAGE"
   log "transcript: $n speaker(s) among the others; languages: $(cut -f2 "$DIR/.tmp/others.list" "$DIR/.tmp/me.list" | sort -u | tr '\n' ' ')"
   : > "$DIR/.tmp/words.txt"
   # the others first: at the same time they come first in the stable sort below
   while IFS="$TAB" read -r f lang; do
-    transcribe "$f" - "$lang" | place "$f" others "$n" >> "$DIR/.tmp/words.txt"
+    transcribe "$f" "$lang" | place "$f" others "$n" >> "$DIR/.tmp/words.txt"
   done < "$DIR/.tmp/others.list"
   while IFS="$TAB" read -r f lang; do
-    transcribe "$f" - "$lang" | place "$f" me "$n" >> "$DIR/.tmp/words.txt"
+    transcribe "$f" "$lang" | place "$f" me "$n" >> "$DIR/.tmp/words.txt"
   done < "$DIR/.tmp/me.list"
-  LC_ALL=C sort -s -t "$TAB" -k1,1 "$DIR/.tmp/words.txt" | lines | fold_wedges > "$DIR/transcript.tmp"
+  LC_ALL=C sort -s -t "$TAB" -k1,1 "$DIR/.tmp/words.txt" | lines > "$DIR/transcript.tmp"
   mv "$DIR/transcript.tmp" "$DIR/transcript.txt"
   rm -rf "$DIR/me16k.wav" "$DIR/others16k.wav" "$DIR/.tmp" "$DIR/transcript-raw.txt"
 fi
