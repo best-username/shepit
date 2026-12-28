@@ -383,12 +383,16 @@ final class Updater: ObservableObject {
         }
     }
 
-    /// Back from `brew upgrade` in Terminal: its build is there, so Update instead of the command.
+    /// Back from `brew upgrade` in Terminal: its build is there, so Update instead of the command. Back
+    /// from `brew uninstall`: no command. Not from `.failed`: that may be an install's error, to be read.
     func recheckKeg() {
-        guard case .released = state, let brew = Paths.homebrew,
-              Self.brewHasNewer(own: Bundle.main.executableURL, brew: brew.appendingPathComponent("Shepit.app/Contents/MacOS/Shepit")) else { return }
-        check()
+        guard hasRelease || state == .upToDate, let brew = Paths.homebrew else { return }
+        let keg = brew.appendingPathComponent("Shepit.app/Contents/MacOS/Shepit")
+        let gone = !FileManager.default.fileExists(atPath: keg.path)
+        if gone ? hasRelease : Self.brewHasNewer(own: Bundle.main.executableURL, brew: keg) { check() }
     }
+
+    private var hasRelease: Bool { if case .released = state { true } else { false } }
 
     /// Homebrew does not upgrade by itself, and the app does not run brew (it would upgrade the
     /// dependencies too, and build for minutes): a newer version in the tap is only shown, with the command.
@@ -402,6 +406,7 @@ final class Updater: ObservableObject {
             let version = status == 200 ? data.flatMap { Self.formulaVersion(String(decoding: $0, as: UTF8.self)) } : nil
             DispatchQueue.main.async {
                 guard self.state == .checking, mine == self.request else { return }  // an update or a newer check started meanwhile
+                defer { self.recheckKeg() }  // brew may have run meanwhile
                 guard let version else {
                     let why = error?.localizedDescription ?? Self.noVersion(status: status)
                     (self.state, self.checkError) = Self.afterFailure(String(localized: "could not check: \(why)"), release: self.release)

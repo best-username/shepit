@@ -142,7 +142,7 @@ models over from a git install (APFS clones) and removes its `~/.local/bin/call`
   raw.githubusercontent.com (`Updater.checkRelease`; not the GitHub API, whose 60 requests an hour per
   IP a shared VPN address uses up) and shows `brew upgrade best-username/tap/shepit` with Copy (the full name:
   for `shepit` alone brew refreshes the tap only once a day). A failed check keeps the release found before.
-  After `brew upgrade`, opening the menu or coming back to the app offers Update at once (`recheckKeg`).
+  After `brew upgrade`, opening the menu or coming back to the app offers Update at once (`recheckKeg`; not after a failed check).
   The app never runs brew: it would upgrade the dependencies too.
 - `brew uninstall` has no hook: the app finds its pipeline gone at launch and offers the Trash.
   Calls, models, settings and the Keychain item are never touched.
