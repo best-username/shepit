@@ -606,11 +606,14 @@ private struct GeneralTab: View {
             Section("Browsers you call from") {
                 ForEach(access.installed, id: \.bundle) { browser in
                     HStack {
+                        Text(verbatim: browser.name)
+                        Spacer()
+                        browserState(browser.bundle)
+                        // last and without its label: in a grouped form a labelled one lands mid-row
                         Toggle(isOn: Binding(get: { access.isOn(browser.bundle) }, set: { access.set(browser.bundle, on: $0) })) {
                             Text(verbatim: browser.name)
                         }
-                        Spacer()
-                        browserState(browser.bundle)
+                        .labelsHidden()
                     }
                 }
                 note("Auto-record reads the tab addresses only in the browsers ticked here: a call is a Meet, Teams or Zoom tab, not ChatGPT voice or dictation. macOS asks once whether Shepit may do it (Privacy & Security → Automation).")
