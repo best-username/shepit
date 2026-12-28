@@ -300,17 +300,13 @@ func appsInCall(_ holders: [MicHolder], site: (MicHolder) -> String?) -> [(bundl
 }
 
 /// The app whose mic release stops this recording: an app in a call, kept while it is on the mic or no
-/// other app is in a call (Zoom ends, a Meet starts: the recording goes on with the Meet). A recording
-/// started by hand with none in a call yet follows the first call app on the mic (a browser whose tabs
-/// are not known), `guessed` until an app in a call shows up: dictation in Chrome must not hold on to
-/// a Zoom call's recording, and with no app at all the auto-stop is never armed.
-func recordingApp(_ current: (bundle: String, guessed: Bool), calls: [(bundle: String, site: String?)],
-                  holders: [MicHolder]) -> (bundle: String, guessed: Bool) {
-    if !current.bundle.isEmpty, !current.guessed,
-       calls.isEmpty || holders.contains(where: { $0.bundle == current.bundle }) { return current }
-    if let call = calls.first { return (call.bundle, false) }
-    if !current.bundle.isEmpty { return current }
-    return (holders.first?.bundle ?? "", true)
+/// other app is in a call (Zoom ends, a Meet starts: the recording goes on with the Meet). "" for a
+/// recording started by hand until an app in a call shows up: a browser without a call tab is never
+/// followed, or dictation in it would end a lecture. The price: a call Shepit does not see (another site,
+/// a browser not allowed), recorded by hand, ends by the long silence (QuietCall).
+func recordingApp(_ current: String, calls: [(bundle: String, site: String?)], holders: [MicHolder]) -> String {
+    if !current.isEmpty, calls.isEmpty || holders.contains(where: { $0.bundle == current }) { return current }
+    return calls.first?.bundle ?? current
 }
 
 /// A Meet meeting (not its start page), Teams on the web, Zoom's web client.

@@ -14,7 +14,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var quiet = QuietCall()
     private var watch = CallWatch()
     private var callApp = ""
-    private var callAppGuessed = false
     /// The last answer to "is a call open in this browser?" per process on the mic (two Chromes are
     /// two helpers with one bundle id), renewed every 5 s off the main thread: an Apple Event waits up to 2 s.
     private var tabChecks: [pid_t: TabCheck] = [:]
@@ -249,7 +248,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         self.recorder = recorder
         callApp = ""  // found by the next tick; an auto start sets the app it saw
-        callAppGuessed = false
         testing = test
         silenceChecked = false
         quiet = QuietCall()
@@ -412,7 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // only the app of this recording keeps it going (started by hand: the first call seen in it);
         // on the mic is enough here: the stop also waits for 30 s of silence on the call channel
         let owner = callApp
-        (callApp, callAppGuessed) = recordingApp((callApp, callAppGuessed), calls: calls, holders: holders)
+        callApp = recordingApp(callApp, calls: calls, holders: holders)
         if !owner.isEmpty, callApp != owner { appendLog(recorder.folder, "auto-stop: тепер стежу за \(callApp) замість \(owner)") }
         let wasReleased = watch.micReleased
         if !testing, watch.feed(callAppOnMic: holders.contains { $0.bundle == callApp }, callLoud: dbfs(callPeak) > -40,

@@ -364,16 +364,15 @@ func runSelftest() {
     let sites: [pid_t: String?] = [1: "", 2: "meet.google.com", 3: nil]
     precondition(appsInCall(holders, site: { sites[$0.pid]! }).map(\.site) == ["meet.google.com", nil])
     precondition(appsInCall([holders[0]], site: { sites[$0.pid]! }).isEmpty)  // dictation in Chrome: no call
-    // A recording started by hand during a browser call whose tab is not known still follows that
-    // browser for the auto-stop, until an app in a call shows up; an app in a call stays.
+    // A lecture recorded by hand, dictation in Chrome: not followed, so its end does not stop the lecture.
+    // An app in a call is followed, and stays.
     let zoom = "us.zoom.xos"
-    precondition(recordingApp(("", false), calls: [], holders: [holders[0]]) == (helper, true))
-    precondition(recordingApp((helper, true), calls: [(zoom, nil)], holders: holders) == (zoom, false))
-    precondition(recordingApp((helper, true), calls: [], holders: [holders[2]]) == (helper, true))
-    precondition(recordingApp((zoom, false), calls: [], holders: [holders[0]]) == (zoom, false))  // dictation after Zoom
-    precondition(recordingApp((zoom, false), calls: [(zoom, nil), (helper, "meet.google.com")], holders: holders) == (zoom, false))
-    precondition(recordingApp((zoom, false), calls: [(helper, "meet.google.com")], holders: [holders[1]]) == (helper, false))  // Zoom ends, Meet goes on
-    precondition(recordingApp(("", false), calls: [], holders: []).bundle == "")
+    precondition(recordingApp("", calls: [], holders: [holders[0]]) == "")
+    precondition(recordingApp("", calls: [(zoom, nil)], holders: holders) == zoom)
+    precondition(recordingApp(zoom, calls: [], holders: [holders[0]]) == zoom)  // dictation after Zoom
+    precondition(recordingApp(zoom, calls: [(zoom, nil), (helper, "meet.google.com")], holders: holders) == zoom)
+    precondition(recordingApp(zoom, calls: [(helper, "meet.google.com")], holders: [holders[1]]) == helper)  // Zoom ends, Meet goes on
+    precondition(recordingApp("", calls: [], holders: []) == "")
 
     // History: call folders only, newest first; title from the summary heading, else the name; a failed run.
     let calls = base.appendingPathComponent("history")

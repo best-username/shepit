@@ -119,7 +119,9 @@ a recording: `build.sh` refuses.
   about (Privacy & Security → Automation). All are ticked until you untick one, and a ticked one
   counts once macOS allows it. Other browsers do not auto-start. When the call app has let
   go of the microphone and the call channel has been silent for 30 s, recording stops. A muted
-  microphone in a live call does not stop it: while the others are heard, it records. Menu → "When a
+  microphone in a live call does not stop it: while the others are heard, it records. Dictation in a
+  browser without a call tab does not stop a recording either; so a call Shepit does not see (another site, a
+  browser not allowed), recorded by hand, ends by the 15 min of silence below. Menu → "When a
   call starts": "Record automatically" (the default), "Ask first" ("Record this call?"; nothing is
   recorded before Record, and the question goes away by itself after 2 min or when the call ends),
   or "Do nothing".
