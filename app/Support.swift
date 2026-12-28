@@ -458,6 +458,7 @@ struct CallWatch {
     private var holding = 0
     private var released = 0
     private var seenInRecording = false
+    private var ticked = false  // the mic was looked at during this recording
     private var waitForRelease = false
 
     enum Action: Equatable { case none, start, stop }
@@ -466,6 +467,7 @@ struct CallWatch {
         holding = callAppOnMic ? holding + 1 : 0
         if !callAppOnMic && !pending { waitForRelease = false }
         if recording {
+            ticked = true
             if callAppOnMic { seenInRecording = true }
             released = callAppOnMic || callLoud ? 0 : released + 1
             return seenInRecording && released >= Self.stopAfter ? .stop : .none
@@ -481,12 +483,13 @@ struct CallWatch {
     /// A new recording begins (by hand or automatically).
     mutating func started() {
         seenInRecording = false
+        ticked = false
         released = 0
     }
 
-    /// The recording ended; if the call app still holds the mic, wait for it to let go.
+    /// The recording ended; if the call app still holds the mic (or nobody looked yet), wait for it to let go.
     mutating func stopped() {
-        waitForRelease = holding > 0
+        waitForRelease = holding > 0 || !ticked
         holding = 0
     }
 }

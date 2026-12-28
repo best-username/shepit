@@ -330,6 +330,11 @@ func runSelftest() {
     let inCall = [(call: Bool, pending: Bool)](repeating: (true, false), count: 10)
     precondition(!startsAfterStop([(false, true), (false, true)] + inCall))
     precondition(startsAfterStop([(false, true), (false, false)] + inCall))
+    // Started and stopped between two ticks: nobody looked at the mic, so not known either.
+    var quick = CallWatch()
+    quick.started()
+    quick.stopped()
+    precondition(!([(false, true)] + inCall).map { quick.feed(callAppOnMic: $0.0, callLoud: false, recording: false, pending: $0.1) }.contains(.start))
     // Not known: a check on its way, or the last one without an answer (the first one too). Known: an
     // answer, a browser turned off.
     let missed = tabCheck(after: nil, asked: checked, urls: nil), noCall = tabCheck(after: nil, asked: checked, urls: [])
