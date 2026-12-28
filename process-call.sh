@@ -109,17 +109,18 @@ transcribe() {
     --vad -vm "$VAD_MODEL" -ml 1 -sow -f "$1" \
     | sed -nE "s/^\[([0-9:]+\.[0-9]+) --> ([0-9:]+\.[0-9]+)\] +([^ ].*)\$/\1${TAB}\2${TAB}\3/p"
 }
-# place <track.wav> <me|others> <n>: Whisper's words of a track → phrases at their call time:
-# <start> TAB <speaker> TAB <last word's start> TAB <text>. <track>.turns (start, end, speaker, offset in the track,
-# number in the channel per turn) says whose a word is: the last turn starting in the track at or before the word's middle
-# (at most 0.5 s in: Whisper stretches the end of a word over the silence after it; 0.3 s, the gap
-# between turns, gives more words to the wrong speaker); its time is clamped into that turn. Whisper's
-# times drift, so a change of turn within 3 words and 1.5 s of a sentence start moves there, unless a
-# whole short reply would go to the other speaker or the turn already starts with a capital letter (a
-# reply to a cut-off sentence) or one speaker goes on after somebody else. No turns file: the track is the whole channel, times stay, one speaker.
-# A phrase ends with a sentence, a turn's speaker, a turn on another language's track (a skipped number)
-# or a pause (1.5 s from word to word), so the other channel never cuts into it; Whisper can go a minute without a full stop, so past 20 words it also
-# ends at a comma, at 40 anywhere.
+# place <track.wav> <me|others> <n>: Whisper's words of a track → phrases at their call time: <start>
+# TAB <speaker> TAB <last word's start> TAB <text>. <track>.turns (start, end, speaker, offset in the
+# track, number in the channel per turn) says whose a word is: the last turn starting in the track at
+# or before the word's middle (at most 0.5 s in: Whisper stretches the end of a word over the silence
+# after it; 0.3 s, the gap between turns, gives more words to the wrong speaker); its time is clamped
+# into that turn. Whisper's times drift, so a change of turn within 3 words and 1.5 s of a sentence
+# start moves there, unless a whole short reply would go to the other speaker or the turn already
+# starts with a capital letter (a reply to a cut-off sentence) or one speaker goes on after somebody
+# else. No turns file: the track is the whole channel, times stay, one speaker.
+# A phrase ends with a sentence, a turn's speaker, a turn on another language's track (a skipped
+# number) or a pause (1.5 s from word to word), so the other channel never cuts into it; Whisper can
+# go a minute without a full stop, so past 20 words it also ends at a comma, at 40 anywhere.
 # Labels: Я / Інші (one voice among the others) / Співрозмовник N, in English Me / Others / Speaker N.
 place() {
   LC_ALL=C awk -F "$TAB" -v OFS="$TAB" -v tf="${1%.wav}.turns" -v who="$2" -v n="$3" \

@@ -428,7 +428,8 @@ grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || 
 # 23c. A phrase with no sentence end is cut (at a comma past 20 words, else at 40), so a reply inside it
 # is not shown minutes later. A turn that starts with a capital letter keeps its first word after a
 # sentence that was cut off. Snaps one after another keep the order of the words. A turn on another
-# language's track (the fifth column skips a number) ends a phrase, and the same speaker's words do not jump over it; words that overlap keep their order.
+# language's track (the fifth column skips a number) ends a phrase, and the same speaker's words do not
+# jump over it; words that overlap keep their order.
 # A word stretched over the silence after it stays with its speaker.
 (
   TAB="$(printf '\t')"; t() { printf '%s\n' "$2"; }
@@ -452,7 +453,7 @@ grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || 
   for uk in '0.050 0.250 Почнемо' '0.050 0.150 Готово. 0.350 0.390 Почнемо' '0.300 1.200 Ви 0.350 0.450 готові' '0.020 0.090 Ми 0.100 0.190 маємо 0.200 0.290 почати 0.300 0.390 зараз'; do
     { printf '00:00:0%s\t00:00:0%s\t%s\n' $uk 0.750 0.950 далі. | place "$T/uk.wav" others 2
       printf '00:00:0%s\t00:00:0%s\t%s\n' 0.050 0.250 Yes. | place "$T/en.wav" others 2; } \
-      | LC_ALL=C sort -s -t "$TAB" -k1,1 | lines | cut -d' ' -f4- | tr '\n' ' '; echo
+      | LC_ALL=C sort -s -t "$TAB" -k1,1 | lines | tr '\n' ' '; echo
   done > "$T/languages.txt"
   printf '%s\t%s\t%s\t%s\n' 10 12 1 0 13 15 2 2.3 > "$T/stretched.turns"
   printf '00:00:0%s\t00:00:0%s\t%s\n' 0.100 0.400 are 0.500 0.900 you 1.500 3.700 ready 2.500 2.700 yes 2.800 3.000 sure. \
@@ -464,7 +465,8 @@ grep -q '^\[00:00:01\] Співрозмовник 1: w1' "$D/transcript.txt" || 
     'Speaker 1: and then we' 'Speaker 2: Świetnie. That is wrong.' 'Speaker 1: and then we' 'Speaker 2: Évidemment. That is wrong.')" ] \
   || fail "a reply to a cut-off sentence: $(cat "$T/cut.txt")"
 [ "$(cat "$T/order.txt")" = "Start Well we agree. Okay. Done. " ] || fail "word order after two snaps: $(cat "$T/order.txt")"
-[ "$(cat "$T/languages.txt")" = "$(printf '%s\n' 'Почнемо Yes. далі. ' 'Готово. Почнемо Yes. далі. ' 'Ви готові Yes. далі. ' 'Ми маємо почати зараз Yes. далі. ')" ] \
+[ "$(cat "$T/languages.txt")" = "$(printf '[00:00:10] Speaker 1: %s [00:00:10] Speaker 2: Yes. [00:00:11] Speaker 1: далі. \n' \
+    'Почнемо' 'Готово. Почнемо' 'Ви готові' 'Ми маємо почати зараз')" ] \
   || fail "a turn in another language: $(cat "$T/languages.txt")"
 [ "$(cat "$T/stretched.txt")" = "$(printf '%s\n' 'Speaker 1: are you ready' 'Speaker 2: yes sure.')" ] || fail "a stretched word: $(cat "$T/stretched.txt")"
 
