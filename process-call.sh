@@ -116,7 +116,7 @@ transcribe() {
 # between turns, gives more words to the wrong speaker); its time is clamped into that turn. Whisper's
 # times drift, so a change of turn within 3 words and 1.5 s of a sentence start moves there, unless a
 # whole short reply would go to the other speaker or the turn already starts with a capital letter (a
-# reply to a cut-off sentence). No turns file: the track is the whole channel, times stay, one speaker.
+# reply to a cut-off sentence) or one speaker goes on after somebody else. No turns file: the track is the whole channel, times stay, one speaker.
 # A phrase ends with a sentence, a turn's speaker, a turn on another language's track (a skipped number)
 # or a pause (1.5 s from word to word), so the other channel never cuts into it; Whisper can go a minute without a full stop, so past 20 words it also
 # ends at a comma, at 40 anywhere.
@@ -140,7 +140,9 @@ place() {
       r[m] = r[m - 1] + (m == 1 || k[m] != k[m - 1] || q[m] - q[m - 1] > 1) } }
     { a[NR] = sec($1); mid = (sec($2) - a[NR]) / 2; mid = a[NR] + (mid < 0 ? 0 : mid > 0.5 ? 0.5 : mid); w[NR] = $3
       first[NR] = NR == 1 || w[NR - 1] ~ /([.?!]|…)$/
-      c = 1; for (i = 2; i <= m && o[i] <= mid; i++) c = i; turn[NR] = c }
+      c = 1; for (i = 2; i <= m && o[i] <= mid; i++) c = i; turn[NR] = c
+      # a long word that overlaps this one can have a later middle: it still comes no later than this one
+      for (i = NR - 1; i && turn[i] > c && a[i] <= a[NR]; i--) turn[i] = c }
     END {
       for (j = 2; j <= NR; j++) if (turn[j] != turn[j - 1] && !first[j])
         for (d = 1; d <= 3; d++) {
@@ -148,6 +150,7 @@ place() {
           # the words that move are of one run, and at least one word of it stays when they leave it; the turns are the
           # ones after earlier moves, so they never go back in time
           stay = r[turn[j]] != r[turn[j - 1]]
+          if (stay && k[turn[j]] == k[turn[j - 1]]) break   # one speaker, somebody between: a move only breaks the order
           if (i && abs(a[i] - a[j]) <= 1.5 && (i < j ? all(i - stay, j - 1, r[turn[j - 1]]) : all(j, i - 1 + stay, r[turn[j]]))) {
             for (x = i; x < j; x++) turn[x] = turn[j]
             for (x = j; x < i; x++) turn[x] = turn[j - 1]
