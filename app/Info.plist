@@ -13,7 +13,7 @@
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Shepit records your voice during a call.</string>
-  <key>NSAppleEventsUsageDescription</key><string>Shepit looks at tab addresses only when Chrome or Safari takes the mic: it records Meet, Teams and Zoom, not ChatGPT or dictation.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Shepit looks at tab addresses only when Chrome, Safari or Edge takes the mic: it records Meet, Teams and Zoom, not ChatGPT or dictation.</string>
   <key>NSAudioCaptureUsageDescription</key><string>Shepit records the call audio: the voices of the other people.</string>
   <key>CFBundleURLTypes</key>
   <array>
