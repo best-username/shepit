@@ -337,11 +337,14 @@ func instancesToAsk(_ instances: [pid_t], micProcess: pid_t?, parent: (pid_t) ->
 }
 
 /// The answers of the instances asked, joined: every URL of those that answered; nil with an error
-/// number when none did, -1743 (not allowed) before any other; nil and 0 when none is running.
+/// number, -1743 (not allowed) before any other, when one did not and the rest show no call (it may
+/// be in the one that is silent); nil and 0 when none is running.
 func joinTabURLs(_ answers: [(urls: [String]?, error: Int)]) -> (urls: [String]?, error: Int) {
     let answered = answers.compactMap(\.urls)
     let errors = answers.map(\.error).filter { $0 != 0 }
-    return answered.isEmpty ? (nil, errors.contains(-1743) ? -1743 : errors.last ?? 0) : (answered.flatMap { $0 }, 0)
+    let urls = answered.flatMap { $0 }
+    if answered.isEmpty || (!errors.isEmpty && callHost(urls) == nil) { return (nil, errors.contains(-1743) ? -1743 : errors.last ?? 0) }
+    return (urls, 0)
 }
 
 /// The texts in an Apple Event reply: one text, or those in nested lists (tabs within windows).
@@ -442,7 +445,8 @@ func callAppsUsingMic() -> [MicHolder] {
 /// Start: a call app has held the mic for 5 s in a row (a quick mic check does not count).
 /// Stop: the call app that was seen during this recording has let the mic go for 30 s AND the
 /// call channel was silent all that time, so a muted mic in a live call never stops anything.
-/// After a manual stop mid-call, no new start until the call app lets the mic go.
+/// After a manual stop mid-call, no new start until the call app lets the mic go; `pending` (a browser
+/// on the mic whose tabs are being read) is not that yet.
 struct CallWatch {
     static let startAfter = 5, stopAfter = 30
     private var holding = 0
@@ -452,9 +456,9 @@ struct CallWatch {
 
     enum Action: Equatable { case none, start, stop }
 
-    mutating func feed(callAppOnMic: Bool, callLoud: Bool, recording: Bool) -> Action {
+    mutating func feed(callAppOnMic: Bool, callLoud: Bool, recording: Bool, pending: Bool = false) -> Action {
         holding = callAppOnMic ? holding + 1 : 0
-        if !callAppOnMic { waitForRelease = false }
+        if !callAppOnMic && !pending { waitForRelease = false }
         if recording {
             if callAppOnMic { seenInRecording = true }
             released = callAppOnMic || callLoud ? 0 : released + 1

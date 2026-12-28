@@ -351,7 +351,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let recorder else {
             callApp = calls.first?.bundle ?? ""
             let site = calls.first?.site
-            if watch.feed(callAppOnMic: !calls.isEmpty, callLoud: false, recording: false) == .start, !asking {
+            let pending = holders.contains { checkingTabs.contains($0.pid) }
+            if watch.feed(callAppOnMic: !calls.isEmpty, callLoud: false, recording: false, pending: pending) == .start, !asking {
                 switch recordMode {
                 case "auto":
                     let app = callApp

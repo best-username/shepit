@@ -243,6 +243,13 @@ func runSelftest() {
     let timedOut = (urls: [String]?.none, error: -1712)
     precondition(joinTabURLs([denied, timedOut]).error == -1743 && joinTabURLs([timedOut, denied]).error == -1743)
     precondition(joinTabURLs([empty]).urls == [] && joinTabURLs([]).urls == nil && joinTabURLs([]).error == 0)
+    // No call in the instances that answered and one missed: not known, never "no call".
+    let chat = (urls: [String]?.some(["https://chatgpt.com/c/1"]), error: 0)
+    for answers in [[timedOut, empty], [empty, timedOut], [timedOut, chat], [chat, timedOut]] {
+        let joined = joinTabURLs(answers)
+        precondition(joined.urls == nil && joined.error == -1712, "\(answers)")
+    }
+    precondition(joinTabURLs([timedOut, withCall]).urls?.contains(meet) == true)
     // Only the instance that holds the mic is asked: Chrome's audio helper 30 → its browser 20 (not 10).
     let parents: [pid_t: pid_t] = [30: 20, 20: 1]
     precondition(instancesToAsk([10, 20], micProcess: 30, parent: { parents[$0] }) == [20])
@@ -311,6 +318,18 @@ func runSelftest() {
         }
     }
     precondition(starts == 1, "\(starts) starts")
+    // Recorded and stopped by hand before the first tab answer: the call it then shows is the same one,
+    // no start until the mic is let go. An answer with no call lifts the ban, as does a free mic.
+    func startsAfterStop(_ ticks: [(call: Bool, pending: Bool)]) -> Bool {
+        var watch = CallWatch()
+        watch.started()
+        _ = watch.feed(callAppOnMic: true, callLoud: false, recording: true)
+        watch.stopped()
+        return ticks.map { watch.feed(callAppOnMic: $0.call, callLoud: false, recording: false, pending: $0.pending) }.contains(.start)
+    }
+    let inCall = [(call: Bool, pending: Bool)](repeating: (true, false), count: 10)
+    precondition(!startsAfterStop([(false, true), (false, true)] + inCall))
+    precondition(startsAfterStop([(false, true), (false, false)] + inCall))
     precondition(callHost(["https://chatgpt.com/c/1"]) == nil)
     precondition(callHost(["https://chatgpt.com/c/1", meet]) == "meet.google.com")
     // Two Chromes on the mic: two helpers, one bundle id; each counts by its own tabs (looked up by pid).
