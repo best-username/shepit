@@ -669,7 +669,8 @@ private struct SummaryTab: View {
                     TextField("Model", text: $apiModel, prompt: Text("gpt-4.1-mini"))
                     // no @State: it is a macro, and Command Line Tools have no SwiftUI macro plugin
                     SecureField("Key", text: Binding(get: { Keychain.read() ?? "" }, set: { Keychain.save($0) }))
-                    note("OpenAI: https://api.openai.com/v1 · Claude: https://api.anthropic.com/v1 · Ollama: http://localhost:11434/v1 (no key). The key is kept in the Keychain.")
+                    // verbatim: SwiftUI reads a localized literal as Markdown and makes links of the addresses
+                    note(verbatim: String(localized: "OpenAI: https://api.openai.com/v1 · Claude: https://api.anthropic.com/v1 · Ollama: http://localhost:11434/v1 (no key). The key is kept in the Keychain."))
                 }
             }
         }
