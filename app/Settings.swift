@@ -616,7 +616,7 @@ private struct GeneralTab: View {
                         .labelsHidden()
                     }
                 }
-                note("Auto-record reads the tab addresses only in the browsers ticked here: a call is a Meet, Teams or Zoom tab, not ChatGPT voice or dictation. macOS asks once whether Shepit may do it (Privacy & Security → Automation).")
+                note("Auto-record reads the tab addresses only in the browsers ticked here: a call is an open Meet meeting, a Zoom call or any Teams tab. Without one, ChatGPT voice or dictation is not recorded. macOS asks once whether Shepit may do it (Privacy & Security → Automation).")
             }
             Section("Calls") {
                 LabeledContent("Folder") {

@@ -89,7 +89,8 @@ call --test
 `install.sh` installs `whisper.cpp`, `uv`, `jq` and Python 3.12 with numpy, downloads the models
 (~900 MB, checked by sha256), builds LocalVQE and the app into `~/Applications`, and puts `call` into
 `~/.local/bin`. A second run skips what is done. `call --test`: allow the microphone and system audio,
-repeat until `test: PASS`. If `call` is not found, add `~/.local/bin` to PATH (`install.sh` prints the
+repeat until `test: PASS`. For calls in a browser, press Allow next to it in Settings → General: until
+then they are not recorded by themselves. If `call` is not found, add `~/.local/bin` to PATH (`install.sh` prints the
 line for `~/.zshrc` at the end) or run `~/.local/bin/call --test`. The glossary is not in git: copy
 `~/Calls/glossary.md` from another Mac, otherwise Whisper does not know your names and terms.
 The app adds itself to the login items (off in the menu) and opens its settings on the first launch.
@@ -110,7 +111,8 @@ a recording: `build.sh` refuses.
   (Make summary for a call without one, Write again).
 - Auto-recording: when Zoom, Teams, Slack, Telegram, FaceTime and the like hold the microphone for
   5 s, recording starts by itself (with a notification). Chrome, Safari and Edge only when a tab has a
-  call open (Meet, Teams, Zoom on the web): ChatGPT voice or dictation is not recorded. Which
+  call open (Meet, Teams, Zoom on the web): ChatGPT voice or dictation is not recorded. Shepit sees
+  only the address, so any Teams tab, or a Meet tab left open after the call, counts as a call. Which
   browsers: Settings → General → "Browsers you call from", which also shows whether macOS lets
   Shepit read their tabs; macOS asks once, when you press Allow or tick a browser it has not asked
   about (Privacy & Security → Automation). All are ticked until you untick one, and a ticked one

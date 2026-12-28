@@ -351,7 +351,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let recorder else {
             callApp = calls.first?.bundle ?? ""
             let site = calls.first?.site
-            let pending = holders.contains { checkingTabs.contains($0.pid) }
+            let off = browsersOff()
+            let pending = holders.contains { holder in
+                browser(onMic: holder.bundle).map {
+                    tabsUnknown($0.bundle, off: off, checking: checkingTabs.contains(holder.pid), last: tabChecks[holder.pid])
+                } ?? false
+            }
             if watch.feed(callAppOnMic: !calls.isEmpty, callLoud: false, recording: false, pending: pending) == .start, !asking {
                 switch recordMode {
                 case "auto":

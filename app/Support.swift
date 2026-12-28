@@ -268,7 +268,13 @@ typealias TabCheck = (asked: Date, at: Date, site: String?)
 /// No answer (a busy browser) keeps the one before with its age: one missed check in the middle of a
 /// call must not look like its end, or a recording stopped by hand would start again.
 func tabCheck(after known: TabCheck?, asked: Date, urls: [String]?) -> TabCheck {
-    urls == nil ? (asked, known?.at ?? asked, known?.site) : (asked, asked, callHost(urls))
+    urls == nil ? (asked, known?.at ?? .distantPast, known?.site) : (asked, asked, callHost(urls))
+}
+
+/// Whether a browser on the mic may be in a call Shepit does not see yet: its tabs are being read, or the
+/// last check got no answer. Not for one turned off in the settings.
+func tabsUnknown(_ bundle: String, off: [String], checking: Bool, last: TabCheck?) -> Bool {
+    !off.contains(bundle) && (checking || last.map { $0.at != $0.asked } ?? true)
 }
 
 /// The call site of a browser on the mic from its last tab check: "" when unticked (at once, whatever
@@ -446,7 +452,7 @@ func callAppsUsingMic() -> [MicHolder] {
 /// Stop: the call app that was seen during this recording has let the mic go for 30 s AND the
 /// call channel was silent all that time, so a muted mic in a live call never stops anything.
 /// After a manual stop mid-call, no new start until the call app lets the mic go; `pending` (a browser
-/// on the mic whose tabs are being read) is not that yet.
+/// on the mic whose tabs are not known, see tabsUnknown) is not that yet.
 struct CallWatch {
     static let startAfter = 5, stopAfter = 30
     private var holding = 0

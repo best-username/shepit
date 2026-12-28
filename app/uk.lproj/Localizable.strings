@@ -18,7 +18,7 @@
 "allowed" = "дозволено";
 "Allow…" = "Дозволити…";
 "API (OpenAI-compatible)" = "API (OpenAI-сумісний)";
-"Auto-record reads the tab addresses only in the browsers ticked here: a call is a Meet, Teams or Zoom tab, not ChatGPT voice or dictation. macOS asks once whether Shepit may do it (Privacy & Security → Automation)." = "Автозапис читає адреси вкладок лише в позначених тут браузерах: дзвінок — це вкладка Meet, Teams чи Zoom, а не голосовий ChatGPT чи диктування. macOS один раз питає, чи можна Shepit це робити (Privacy & Security → Automation).";
+"Auto-record reads the tab addresses only in the browsers ticked here: a call is an open Meet meeting, a Zoom call or any Teams tab. Without one, ChatGPT voice or dictation is not recorded. macOS asks once whether Shepit may do it (Privacy & Security → Automation)." = "Автозапис читає адреси вкладок лише в позначених тут браузерах: дзвінок — це відкрита зустріч Meet, дзвінок Zoom або будь-яка вкладка Teams. Без них голосовий ChatGPT чи диктування не записуються. macOS один раз питає, чи можна Shepit це робити (Privacy & Security → Automation).";
 "Auto-stop" = "Автостоп";
 "auto-stop after %@ h" = "автостоп після %@ год";
 "Browsers you call from" = "Браузери, з яких ти дзвониш";

@@ -330,6 +330,13 @@ func runSelftest() {
     let inCall = [(call: Bool, pending: Bool)](repeating: (true, false), count: 10)
     precondition(!startsAfterStop([(false, true), (false, true)] + inCall))
     precondition(startsAfterStop([(false, true), (false, false)] + inCall))
+    // Not known: a check on its way, or the last one without an answer (the first one too). Known: an
+    // answer, a browser turned off.
+    let missed = tabCheck(after: nil, asked: checked, urls: nil), noCall = tabCheck(after: nil, asked: checked, urls: [])
+    precondition(tabsUnknown(edge, off: [], checking: true, last: noCall) && tabsUnknown(edge, off: [], checking: false, last: missed))
+    precondition(tabsUnknown(edge, off: [], checking: false, last: kept))
+    precondition(!tabsUnknown(edge, off: [], checking: false, last: noCall))
+    precondition(!tabsUnknown(edge, off: [edge], checking: true, last: missed))
     precondition(callHost(["https://chatgpt.com/c/1"]) == nil)
     precondition(callHost(["https://chatgpt.com/c/1", meet]) == "meet.google.com")
     // Two Chromes on the mic: two helpers, one bundle id; each counts by its own tabs (looked up by pid).
