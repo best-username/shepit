@@ -201,8 +201,9 @@ recognized" section suggests what to add.
   Recording → "System Audio Recording Only": Shepit must be on. If macOS asks again after a
   rebuild or silently records silence: `tccutil reset All local.callrecorder` and `call --test`.
 - Notification "Not recording the call audio / the microphone": 30 s into a recording the channel
-  still gives flat zeros, which is how macOS records without permission. Check the permissions
-  (above) and `call --test`; what was recorded is processed.
+  still gives flat zeros, which is how macOS records without permission. A call where nobody has
+  spoken yet gives zeros too, so with the permission on there is no notification about the call
+  audio. Check the permissions (above) and `call --test`; what was recorded is processed.
 - Notification "Recording interrupted": after an audio device change (AirPods and the like) the
   recording did not recover in three tries. What was recorded before is processed; run `call` again.
 - Processing failed: `<repo>/process-call.sh <folder>` resumes where it failed.
