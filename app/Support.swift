@@ -135,11 +135,21 @@ func everySecond(_ block: @escaping () -> Void) -> Timer {
     return timer
 }
 
+/// The System Audio Recording permission: 0 on, 1 off, 2 not asked yet; nil when macOS does not say.
+/// It has no public API (the mic has one), so this asks the private TCCAccessPreflight; it never prompts.
+func systemAudioPermission() -> Int? {
+    guard let tcc = dlopen("/System/Library/PrivateFrameworks/TCC.framework/TCC", RTLD_NOW),
+          let symbol = dlsym(tcc, "TCCAccessPreflight") else { return nil }
+    let preflight = unsafeBitCast(symbol, to: (@convention(c) (CFString, CFDictionary?) -> Int32).self)
+    return Int(preflight("kTCCServiceAudioCapture" as CFString, nil))
+}
+
 /// Channels still at digital zero: a missing macOS permission records zeros instead of failing
-/// (the system-audio tap, the mic). Checked once, 30 s into a recording; a real call channel is
-/// near-zero noise, not exact zeros, once anyone has spoken.
-func silentChannels(mic: Float, call: Float) -> [String] {
-    (mic <= 0 ? [String(localized: "the mic")] : []) + (call <= 0 ? [String(localized: "the call audio")] : [])
+/// (the system-audio tap, the mic). Checked once, 30 s into a recording. The call channel is also
+/// exact zeros until someone speaks, so with its permission on (0) it is not reported.
+func silentChannels(mic: Float, call: Float, callPermission: Int?) -> [String] {
+    (mic <= 0 ? [String(localized: "the mic")] : [])
+        + (call <= 0 && callPermission != 0 ? [String(localized: "the call audio")] : [])
 }
 
 func dbfs(_ peak: Float) -> Float { peak > 0 ? 20 * log10(peak) : -.infinity }

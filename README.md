@@ -202,7 +202,9 @@ recognized" section suggests what to add.
   rebuild or silently records silence: `tccutil reset All local.callrecorder` and `call --test`.
 - Notification "Not recording the call audio / the microphone": 30 s into a recording the channel
   still gives flat zeros, which is how macOS records without permission. Check the permissions
-  (above) and `call --test`; what was recorded is processed.
+  (above) and `call --test`; what was recorded is processed. With the permission on there is no
+  notification about the call audio: nobody may have spoken yet. If the others do speak and the call
+  level in the menu does not move, run `call --test` after the call; `log.txt` has the permission.
 - Notification "Recording interrupted": after an audio device change (AirPods and the like) the
   recording did not recover in three tries. What was recorded before is processed; run `call` again.
 - Processing failed: `<repo>/process-call.sh <folder>` resumes where it failed.

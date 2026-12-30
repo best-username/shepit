@@ -94,10 +94,17 @@ func runSelftest() {
     lectureWatch.started()
     precondition(!run(&lectureWatch, 3600, mic: false, recording: true).contains(.stop))
 
-    // Digital zero on a channel after 30 s means a missing permission, not a quiet room.
-    precondition(silentChannels(mic: 0.01, call: 0.2).isEmpty)
-    precondition(silentChannels(mic: 0, call: 0) == [String(localized: "the mic"), String(localized: "the call audio")])
-    precondition(silentChannels(mic: 0.01, call: 0) == [String(localized: "the call audio")])
+    // Digital zero after 30 s: on the mic a missing permission; on the call channel only when macOS
+    // does not say the permission is on (0), else nobody has spoken yet. nil: macOS gave no answer.
+    let (micName, callName) = (String(localized: "the mic"), String(localized: "the call audio"))
+    precondition(silentChannels(mic: 0.01, call: 0.2, callPermission: 2).isEmpty)
+    precondition(silentChannels(mic: 0.01, call: 0, callPermission: 0).isEmpty)
+    precondition(silentChannels(mic: 0, call: 0, callPermission: 0) == [micName])
+    for permission in [1, 2, nil] {
+        precondition(silentChannels(mic: 0, call: 0, callPermission: permission) == [micName, callName])
+        precondition(silentChannels(mic: 0.01, call: 0, callPermission: permission) == [callName])
+    }
+    precondition(systemAudioPermission() != nil, "TCCAccessPreflight is gone from this macOS")
 
     // Settings → pipeline environment: defaults when unset; the Keychain is read only for the API.
     let suite = "callrec-selftest-\(getpid())"
