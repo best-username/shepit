@@ -393,8 +393,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let callPeak = recorder.system.meter.takeSecondPeak()
         if !testing, !silenceChecked, Date().timeIntervalSince(recorder.started) >= 30 {
             silenceChecked = true
+            let permission = systemAudioPermission()
+            if recorder.system.meter.session <= 0 {
+                appendLog(recorder.folder, "канал дзвінка: лише нулі за перші 30 с, дозвіл macOS: "
+                    + (permission.map(String.init) ?? "невідомо") + " (0 є, 1 немає, 2 ще не питали)")
+            }
             let silent = silentChannels(mic: recorder.mic.meter.session, call: recorder.system.meter.session,
-                                        callPermission: systemAudioPermission())
+                                        callPermission: permission)
             if !silent.isEmpty {
                 let what = silent.joined(separator: String(localized: " and "))
                 appendLog(recorder.folder, "warning: \(what): лише нулі за перші 30 с, схоже, немає дозволу macOS")
